@@ -1,0 +1,3825 @@
+```html
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Shatter XR — Quest 3 VR &amp; Passthrough Glass Ballistics</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+      -webkit-touch-callout: none;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #070b16;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    /* Subtle checkerboard behind canvas when previewing MR Passthrough in 2D */
+    body.mr-preview-bg {
+      background-color: #111827;
+      background-image:
+        linear-gradient(45deg, rgba(255, 255, 255, 0.045) 25%, transparent 25%),
+        linear-gradient(-45deg, rgba(255, 255, 255, 0.045) 25%, transparent 25%),
+        linear-gradient(45deg, transparent 75%, rgba(255, 255, 255, 0.045) 75%),
+        linear-gradient(-45deg, transparent 75%, rgba(255, 255, 255, 0.045) 75%);
+      background-size: 28px 28px;
+      background-position: 0 0, 0 14px, 14px -14px, -14px 0;
+    }
+
+    canvas#gl-canvas {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+      touch-action: none;
+      z-index: 1;
+      cursor: crosshair;
+    }
+
+    /* Strict pointer-event isolation: top-level HUD wrappers are ALWAYS pass-through */
+    #hud-overlay {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 10;
+    }
+
+    #top-left-badge {
+      position: fixed;
+      top: max(12px, env(safe-area-inset-top));
+      left: max(12px, env(safe-area-inset-left));
+      pointer-events: none;
+      z-index: 20;
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      height: 38px;
+      padding: 0 12px;
+      border-radius: 9999px;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.06em;
+    }
+
+    #win-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 10px);
+      grid-template-rows: repeat(2, 10px);
+      gap: 2.5px;
+    }
+
+    .win-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 2.5px;
+      background: #7dd3fc;
+      border: 1px solid rgba(255, 255, 255, 0.55);
+      box-shadow: 0 0 6px rgba(125, 211, 252, 0.55);
+      transition: background-color 0.2s ease, box-shadow 0.2s ease, opacity 0.2s ease;
+    }
+
+    .win-dot.cracked {
+      background: #fbbf24;
+      box-shadow: 0 0 6px rgba(251, 191, 36, 0.6);
+    }
+
+    .win-dot.smashed {
+      background: #f87171;
+      box-shadow: 0 0 6px rgba(248, 113, 113, 0.65);
+      opacity: 0.85;
+    }
+
+    #top-right-bar {
+      position: fixed;
+      top: max(12px, env(safe-area-inset-top));
+      right: max(12px, env(safe-area-inset-right));
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      align-items: center;
+      gap: 6px;
+      max-width: calc(100vw - 24px);
+      pointer-events: none;
+      z-index: 30;
+    }
+
+    /* Closed Controls drawer MUST use display: none so top-right quadrant stays 100% unobstructed */
+    #controls-drawer {
+      position: fixed;
+      top: calc(max(12px, env(safe-area-inset-top)) + 48px);
+      right: max(12px, env(safe-area-inset-right));
+      width: min(312px, calc(100vw - 24px));
+      max-height: calc(100vh - 152px);
+      overflow-y: auto;
+      z-index: 35;
+      display: none;
+      pointer-events: none;
+      border-radius: 18px;
+      padding: 14px;
+    }
+
+    #controls-drawer.is-open {
+      display: block;
+      pointer-events: auto;
+    }
+
+    .hud-interactive {
+      pointer-events: auto;
+      touch-action: manipulation;
+    }
+
+    .frosted-dark {
+      background: rgba(10, 16, 28, 0.76);
+      backdrop-filter: blur(18px) saturate(145%);
+      -webkit-backdrop-filter: blur(18px) saturate(145%);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+      color: #f8fafc;
+    }
+
+    .pill-btn {
+      height: 36px;
+      border-radius: 9999px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      font-size: 12px;
+      font-weight: 500;
+      letter-spacing: -0.01em;
+      padding: 0 12px;
+      transition: transform 0.12s ease, opacity 0.18s ease, background-color 0.18s ease;
+      cursor: pointer;
+    }
+
+    .pill-btn:active {
+      transform: scale(0.93);
+    }
+
+    .pill-btn.active-view {
+      box-shadow: 0 0 0 1.5px rgba(125, 211, 252, 0.88), 0 8px 20px rgba(0, 0, 0, 0.25);
+    }
+
+    .pill-btn.xr-vr-btn {
+      background: rgba(56, 189, 248, 0.24);
+      border-color: rgba(125, 211, 252, 0.52);
+      color: #e0f2fe;
+      font-weight: 600;
+    }
+
+    .pill-btn.xr-mr-btn {
+      background: rgba(16, 185, 129, 0.24);
+      border-color: rgba(110, 231, 183, 0.52);
+      color: #d1fae5;
+      font-weight: 600;
+    }
+
+    .pill-btn.is-disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    #bottom-bar-wrap {
+      position: fixed;
+      left: 50%;
+      bottom: max(12px, env(safe-area-inset-bottom));
+      transform: translateX(-50%);
+      width: min(472px, calc(100vw - 24px));
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+      pointer-events: none;
+      z-index: 25;
+    }
+
+    #bottom-bar {
+      width: 100%;
+      border-radius: 18px;
+      padding: 8px 14px 10px;
+      pointer-events: auto;
+      transition: padding 0.18s ease;
+    }
+
+    #bottom-bar.is-collapsed {
+      padding: 6px 14px;
+    }
+
+    #bottom-bar.is-collapsed #quick-sliders {
+      display: none;
+    }
+
+    .seg-group {
+      display: grid;
+      gap: 4px;
+      padding: 3px;
+      border-radius: 11px;
+      background: rgba(0, 0, 0, 0.3);
+    }
+
+    .seg-btn {
+      height: 30px;
+      border-radius: 8px;
+      font-size: 11.5px;
+      font-weight: 500;
+      color: rgba(255, 255, 255, 0.84);
+      transition: background-color 0.14s ease, color 0.14s ease, transform 0.1s ease;
+      cursor: pointer;
+    }
+
+    .seg-btn:active {
+      transform: scale(0.95);
+    }
+
+    .seg-btn.active {
+      background: rgba(255, 255, 255, 0.94);
+      color: #0f172a;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.22);
+    }
+
+    .action-btn {
+      height: 32px;
+      border-radius: 10px;
+      font-size: 11.5px;
+      font-weight: 600;
+      background: rgba(56, 189, 248, 0.2);
+      border: 1px solid rgba(125, 211, 252, 0.42);
+      color: #e0f2fe;
+      transition: transform 0.12s ease, background-color 0.15s ease;
+      cursor: pointer;
+    }
+
+    .action-btn:active {
+      transform: scale(0.96);
+    }
+
+    input[type="range"].glass-slider {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 5px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.22);
+      outline: none;
+      cursor: pointer;
+    }
+
+    input[type="range"].glass-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 17px;
+      height: 17px;
+      border-radius: 50%;
+      background: #ffffff;
+      border: 2px solid #38bdf8;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+      cursor: pointer;
+    }
+
+    input[type="range"].glass-slider::-moz-range-thumb {
+      width: 17px;
+      height: 17px;
+      border-radius: 50%;
+      background: #ffffff;
+      border: 2px solid #38bdf8;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+      cursor: pointer;
+    }
+
+    #debug-pill {
+      position: fixed;
+      top: calc(max(12px, env(safe-area-inset-top)) + 48px);
+      left: max(12px, env(safe-area-inset-left));
+      z-index: 30;
+      display: none;
+      pointer-events: none;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 10px;
+      line-height: 1.45;
+      padding: 8px 10px;
+      border-radius: 12px;
+      max-width: min(350px, calc(100vw - 24px));
+    }
+
+    #debug-pill.is-visible {
+      display: block;
+    }
+
+    #toast-pill {
+      position: fixed;
+      top: calc(max(12px, env(safe-area-inset-top)) + 52px);
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 40;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.22s ease;
+      padding: 8px 14px;
+      border-radius: 9999px;
+      font-size: 12px;
+      font-weight: 500;
+      white-space: nowrap;
+      max-width: calc(100vw - 24px);
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    #toast-pill.is-visible {
+      opacity: 1;
+    }
+
+    #error-banner {
+      position: fixed;
+      left: 12px;
+      right: 12px;
+      top: max(12px, env(safe-area-inset-top));
+      z-index: 9999;
+      display: none;
+      pointer-events: auto;
+      background: rgba(153, 27, 27, 0.96);
+      color: #fef2f2;
+      border: 1px solid rgba(254, 202, 202, 0.6);
+      border-radius: 12px;
+      padding: 10px 14px;
+      font-size: 12px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.5);
+      word-break: break-word;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    #error-banner.is-visible {
+      display: flex;
+    }
+  </style>
+</head>
+<body>
+  <!-- Full-screen WebGL / WebXR canvas -->
+  <canvas id="gl-canvas"></canvas>
+
+  <!-- Strictly non-blocking HUD shell -->
+  <div id="hud-overlay">
+    <!-- Top-left minimal status pill with 2x2 Window Integrity Grid -->
+    <div id="top-left-badge" class="frosted-dark">
+      <div id="win-grid" title="4 House Windows Integrity">
+        <span class="win-dot" id="wdot-0"></span>
+        <span class="win-dot" id="wdot-1"></span>
+        <span class="win-dot" id="wdot-2"></span>
+        <span class="win-dot" id="wdot-3"></span>
+      </div>
+      <span id="badge-title" class="uppercase">SHATTER XR</span>
+      <span id="status-pill-text" class="hidden md:inline opacity-75 font-normal tracking-normal normal-case">• Tap to fire</span>
+    </div>
+
+    <!-- Top-right compact pill buttons (VR, MR, Env Toggle, Views, Reset, Controls) -->
+    <div id="top-right-bar">
+      <button id="btn-enter-vr" type="button" class="hud-interactive pill-btn frosted-dark xr-vr-btn" title="Launch Full VR (immersive-vr)">Enter VR</button>
+      <button id="btn-enter-mr" type="button" class="hud-interactive pill-btn frosted-dark xr-mr-btn" title="Launch Passthrough MR (immersive-ar)">Enter MR</button>
+      <button id="btn-env-toggle" type="button" class="hud-interactive pill-btn frosted-dark" title="Toggle VR Courtyard vs Passthrough MR">Env: VR</button>
+
+      <button id="btn-view-front" type="button" data-view="front" class="hud-interactive pill-btn frosted-dark active-view hidden lg:inline-flex">Front</button>
+      <button id="btn-view-34" type="button" data-view="threeQuarter" class="hud-interactive pill-btn frosted-dark hidden lg:inline-flex">3/4</button>
+      <button id="btn-view-side" type="button" data-view="side" class="hud-interactive pill-btn frosted-dark hidden lg:inline-flex">Side</button>
+      <button id="btn-view-cycle" type="button" aria-label="Cycle camera view" class="hud-interactive pill-btn frosted-dark lg:hidden">
+        <span id="view-label-mobile">Front</span>
+      </button>
+
+      <button id="btn-reset" type="button" aria-label="Reset scene" class="hud-interactive pill-btn frosted-dark">
+        <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 12a9 9 0 1 0 3-6.7L3 8"></path>
+          <path d="M3 3v5h5"></path>
+        </svg>
+        <span class="hidden sm:inline">Reset</span>
+      </button>
+
+      <button id="btn-controls" type="button" aria-label="Open controls" aria-expanded="false" class="hud-interactive pill-btn frosted-dark">
+        <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="4" y1="21" x2="4" y2="14"></line>
+          <line x1="4" y1="10" x2="4" y2="3"></line>
+          <line x1="12" y1="21" x2="12" y2="12"></line>
+          <line x1="12" y1="8" x2="12" y2="3"></line>
+          <line x1="20" y1="21" x2="20" y2="16"></line>
+          <line x1="20" y1="12" x2="20" y2="3"></line>
+          <line x1="1" y1="14" x2="7" y2="14"></line>
+          <line x1="9" y1="8" x2="15" y2="8"></line>
+          <line x1="17" y1="16" x2="23" y2="16"></line>
+        </svg>
+        <span>Controls</span>
+      </button>
+    </div>
+
+    <!-- Collapsible Controls Drawer (display: none when closed!) -->
+    <div id="controls-drawer" class="frosted-dark">
+      <div class="flex flex-col gap-3">
+        <!-- Scene Mode -->
+        <div>
+          <div class="text-[11px] font-medium uppercase tracking-wider opacity-70 mb-1.5">Scene</div>
+          <div class="seg-group grid-cols-2" role="group" aria-label="Scene Mode">
+            <button type="button" data-scene="house" class="hud-interactive seg-btn active">4-Window House</button>
+            <button type="button" data-scene="stack" class="hud-interactive seg-btn">Glass Stack</button>
+          </div>
+        </div>
+
+        <!-- Environment Preview / XR Mode -->
+        <div>
+          <div class="text-[11px] font-medium uppercase tracking-wider opacity-70 mb-1.5">VR / MR Backdrop</div>
+          <div class="seg-group grid-cols-2" role="group" aria-label="Backdrop Mode">
+            <button type="button" data-env="vr" class="hud-interactive seg-btn active">VR Courtyard</button>
+            <button type="button" data-env="mr" class="hud-interactive seg-btn">MR Passthrough</button>
+          </div>
+        </div>
+
+        <!-- Layers Slider (1–7) -->
+        <div>
+          <div class="flex items-center justify-between text-[11px] font-medium uppercase tracking-wider opacity-70 mb-1">
+            <span>Glass Layers</span>
+            <span id="val-layers" class="font-semibold opacity-100 tabular-nums">2</span>
+          </div>
+          <input id="slider-layers" type="range" min="1" max="7" step="1" value="2" class="hud-interactive glass-slider" />
+        </div>
+
+        <!-- Glass Type -->
+        <div>
+          <div class="text-[11px] font-medium uppercase tracking-wider opacity-70 mb-1.5">Glass Type</div>
+          <div class="seg-group grid-cols-2" role="group" aria-label="Glass Type">
+            <button type="button" data-gtype="plate" class="hud-interactive seg-btn active">Plate</button>
+            <button type="button" data-gtype="tempered" class="hud-interactive seg-btn">Tempered</button>
+          </div>
+        </div>
+
+        <!-- Irregularity Slider -->
+        <div>
+          <div class="flex items-center justify-between text-[11px] font-medium uppercase tracking-wider opacity-70 mb-1">
+            <span>Irregularity</span>
+            <span id="val-chaos" class="font-semibold opacity-100 tabular-nums">82%</span>
+          </div>
+          <input id="slider-chaos" type="range" min="0" max="100" step="1" value="82" class="hud-interactive glass-slider" />
+        </div>
+
+        <!-- Secondary Shard Damage Toggle (Default OFF) -->
+        <div>
+          <div class="text-[11px] font-medium uppercase tracking-wider opacity-70 mb-1.5">Shard Damage</div>
+          <div class="seg-group grid-cols-2" role="group" aria-label="Secondary Shard Damage">
+            <button type="button" data-secondary="off" class="hud-interactive seg-btn active">Off</button>
+            <button type="button" data-secondary="on" class="hud-interactive seg-btn">On</button>
+          </div>
+        </div>
+
+        <!-- Sound & Debug HUD -->
+        <div class="grid grid-cols-2 gap-2">
+          <div>
+            <div class="text-[11px] font-medium uppercase tracking-wider opacity-70 mb-1.5">Sound</div>
+            <div class="seg-group grid-cols-2">
+              <button type="button" data-sound="on" class="hud-interactive seg-btn active">On</button>
+              <button type="button" data-sound="off" class="hud-interactive seg-btn">Off</button>
+            </div>
+          </div>
+          <div>
+            <div class="text-[11px] font-medium uppercase tracking-wider opacity-70 mb-1.5">Debug HUD</div>
+            <div class="seg-group grid-cols-2">
+              <button type="button" data-debug="off" class="hud-interactive seg-btn active">Off</button>
+              <button type="button" data-debug="on" class="hud-interactive seg-btn">On</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Sweep Floor Action -->
+        <button id="btn-sweep-floor" type="button" class="hud-interactive action-btn w-full">
+          Sweep Floor Debris
+        </button>
+
+        <div class="flex items-center justify-between text-[11px] opacity-75 pt-2 border-t border-white/15">
+          <span>Attached: <strong id="count-attached" class="font-semibold">8</strong></span>
+          <span>Falling: <strong id="count-falling" class="font-semibold">0</strong></span>
+          <span>Settled: <strong id="count-settled" class="font-semibold">0</strong></span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Collapsible Bottom Quick-Control Ballistics Bar -->
+    <div id="bottom-bar-wrap">
+      <div id="bottom-bar" class="frosted-dark">
+        <div class="flex items-center justify-between gap-2">
+          <div id="bottom-status-text" class="text-[10.5px] font-semibold uppercase tracking-wider opacity-75 truncate">
+            Ballistics • 1:1 Metric
+          </div>
+          <button id="btn-toggle-bar" type="button" aria-label="Collapse slider bar"
+            class="hud-interactive inline-flex items-center gap-1 text-[11px] font-medium opacity-80 hover:opacity-100 cursor-pointer px-1.5 py-0.5 rounded-md">
+            <span id="bar-toggle-label">Hide</span>
+            <svg id="bar-chevron" class="w-3.5 h-3.5 transition-transform duration-200" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="6 9 12 15 18 9"></polyline>
+            </svg>
+          </button>
+        </div>
+
+        <div id="quick-sliders" class="grid grid-cols-3 gap-3 mt-2">
+          <label class="flex flex-col gap-1">
+            <span class="flex items-center justify-between text-[11px] font-medium">
+              <span class="opacity-75">Angle</span>
+              <span id="val-angle" class="font-semibold tabular-nums">5°</span>
+            </span>
+            <input id="slider-angle" type="range" min="-20" max="35" step="1" value="5" class="hud-interactive glass-slider" />
+          </label>
+
+          <label class="flex flex-col gap-1">
+            <span class="flex items-center justify-between text-[11px] font-medium">
+              <span class="opacity-75">Size</span>
+              <span id="val-size" class="font-semibold tabular-nums">1.0×</span>
+            </span>
+            <input id="slider-size" type="range" min="0.5" max="2.2" step="0.1" value="1.0" class="hud-interactive glass-slider" />
+          </label>
+
+          <label class="flex flex-col gap-1">
+            <span class="flex items-center justify-between text-[11px] font-medium">
+              <span class="opacity-75">Power</span>
+              <span id="val-power" class="font-semibold tabular-nums">68%</span>
+            </span>
+            <input id="slider-power" type="range" min="20" max="100" step="1" value="68" class="hud-interactive glass-slider" />
+          </label>
+        </div>
+      </div>
+    </div>
+
+    <!-- Non-blocking Toast for XR status messages -->
+    <div id="toast-pill" class="frosted-dark"></div>
+
+    <!-- Optional On-Screen Debug HUD -->
+    <div id="debug-pill" class="frosted-dark"></div>
+
+    <!-- Dismissible Global Runtime Error Banner -->
+    <div id="error-banner" role="alert">
+      <span id="error-banner-text"></span>
+      <button id="error-banner-close" type="button" class="hud-interactive px-2 py-0.5 rounded bg-white/20 hover:bg-white/30 text-[11px] font-semibold">Dismiss</button>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      /* =========================================================================
+       * 1. EXPLICIT TOP-LEVEL DECLARATIONS (exact camelCase)
+       * ========================================================================= */
+      let scene, camera, renderer;
+      let worldGroup, envGroup, floorGroup, houseGroup, stackGroup, shardRoot, projGroup, particleGroup, xrPanelGroup;
+      let controllers = [];
+
+      let windowUnits = [];
+      let projectiles = [];
+      let detachedShards = [];
+      let settledShards = [];
+      let secondaryQueue = [];
+      let splinters = [];
+      let activeRings = [];
+      let sillColliders = [];
+
+      let skyDomeMesh = null;
+      let opaqueFloorMesh = null;
+      let shadowFloorMesh = null;
+      let houseFacadeTex = null;
+      let interiorTextures = [];
+      let floorTex = null;
+      let audioCtx = null;
+
+      let splinterMesh = null;
+      let splinterCursor = 0;
+      let dummyObj = null;
+
+      let camPosTarget = null;
+      let camLookTarget = null;
+      let camLookCurrent = null;
+      let raycaster = null;
+      let aimPlane = null;
+      let planeHit = null;
+
+      let timberFrameMat = null;
+      let stoneSillMat = null;
+      let aluFrameMat = null;
+      let spacerMat = null;
+      let sphereGeo = null;
+      let ballMat = null;
+      let ringGeo = null;
+      let ringBaseMat = null;
+
+      // Diegetic 3D XR Control Panel
+      let xrPanelCanvas = null;
+      let xrPanelCtx = null;
+      let xrPanelTex = null;
+      let xrPanelMesh = null;
+      let xrPanelButtons = [];
+      let xrHoveredButtonId = null;
+
+      // WebXR Session tracking
+      let xrSession = null;
+      let xrSessionMode = null; // 'immersive-vr' | 'immersive-ar' | null
+      let pendingSwitchToMR = false;
+
+      let debugPill = null;
+      let toastPill = null;
+      let toastTimer = null;
+      let errorBanner = null;
+      let errorBannerText = null;
+
+      let lastNow = 0;
+      let simTime = 0;
+      let fpsFrames = 0;
+      let fpsAccum = 0;
+      let lastClinkTime = 0;
+      let lastSettleTime = 0;
+      let activeClinkVoices = 0;
+
+      /* =========================================================================
+       * 2. TRUE 1:1 METRIC CONSTANTS (1 unit = 1 meter, floor at y = 0)
+       * ========================================================================= */
+      const CAM_FOV = 52;
+      const PANE_THICKNESS = 0.022; // 2.2cm visual glass thickness in metric scale
+
+      // House facade in real meters: 3.2m wide x 2.6m tall, standing on y = 0 at z = -2.8m
+      const HOUSE_W = 3.2;
+      const HOUSE_H = 2.6;
+      const HOUSE_Z = -2.8;
+      const HOUSE_Y = HOUSE_H * 0.5; // 1.3m center so bottom is exactly y = 0
+
+      // Glass Stack in real meters: 1.8m wide x 1.4m tall, centered at (0, 1.45, -2.1)
+      const STACK_W = 1.8;
+      const STACK_H = 1.4;
+      const STACK_Y = 1.45;
+      const STACK_Z = -2.1;
+
+      // 4 symmetric window specs in house canvas pixel space (1600x1200)
+      const HOUSE_WINDOWS = [
+        { id: 0, label: 'Library', px: 270, py: 385, pw: 340, ph: 245 },
+        { id: 1, label: 'Loft',    px: 990, py: 385, pw: 340, ph: 245 },
+        { id: 2, label: 'Living',  px: 270, py: 760, pw: 340, ph: 255 },
+        { id: 3, label: 'Kitchen', px: 990, py: 760, pw: 340, ph: 255 }
+      ];
+
+      const MAX_PROJECTILES = 10;
+      const MAX_SPLINTERS = 280;
+      const MAX_SETTLED_2D = 450;
+      const MAX_SETTLED_XR = 240;
+      const MAX_SHARDS_PER_PANE = 105;
+      const MAX_SECONDARY_GEN = 3;
+      const MAX_SECONDARY_PER_FRAME = 4;
+      const SHARD_HIT_COOLDOWN = 0.14;
+
+      // True metric physics (m/s^2 and m/s)
+      const GRAVITY = 9.81;
+      const BALL_DRAG = 0.16;
+      const BASE_SPEED_MIN = 4.5;
+      const BASE_SPEED_MAX = 17.5;
+      const BASE_COST_PLATE = 14.5;
+      const BASE_COST_TEMPERED = 11.2;
+      const SECONDARY_BASE_THRESHOLD = 0.08;
+
+      const HEIGHT_COLS = 36;
+      const HEIGHT_ROWS = 24;
+      const floorHeightGrid = new Float32Array(HEIGHT_COLS * HEIGHT_ROWS);
+      const floorBounds = { minX: -4.0, maxX: 4.0, minZ: -5.5, maxZ: 2.5, baseY: 0 };
+
+      const LAYER_TINTS = [0xeaf7ff, 0xccebf6, 0xaedce9, 0x90c7d7, 0x73b0c3, 0x5d97ab, 0x4b8093];
+
+      const state = {
+        sceneMode: 'house',     // 'house' | 'stack'
+        viewMode: 'front',      // 'front' | 'threeQuarter' | 'side'
+        glassType: 'plate',     // 'plate' | 'tempered'
+        envMode: 'vr',          // 'vr' (Twilight Courtyard) | 'mr' (Passthrough / transparent)
+        layers: 2,              // 2 default in House, 3 default in Stack
+        angleDeg: 5,
+        sizeNorm: 1.0,
+        powerPct: 68,
+        chaos: 0.82,
+        secondaryCracks: false, // Default OFF
+        soundOn: true,
+        debugOn: false,
+        controlsOpen: false,
+        barCollapsed: false,
+        xrPanelVisible: true,
+
+        vrSupported: false,
+        mrSupported: false,
+        inXR: false,
+
+        viewW: window.innerWidth || 390,
+        viewH: window.innerHeight || 844,
+        aspect: 1,
+
+        fps: 60,
+        disconnectedDropped: 0,
+        secondaryCrackCount: 0,
+        shardBounceCount: 0,
+        brickBounceCount: 0,
+        lastShotStatus: 'Ready • 4 windows intact'
+      };
+
+      /* =========================================================================
+       * 3. GLOBAL ERROR VISIBILITY & TOAST
+       * ========================================================================= */
+      function showError(msg) {
+        if (!errorBanner) errorBanner = document.getElementById('error-banner');
+        if (!errorBannerText) errorBannerText = document.getElementById('error-banner-text');
+        if (!errorBanner || !errorBannerText) return;
+        errorBannerText.textContent = String(msg);
+        errorBanner.classList.add('is-visible');
+      }
+
+      function showToast(msg) {
+        if (!toastPill) toastPill = document.getElementById('toast-pill');
+        if (!toastPill) return;
+        toastPill.textContent = msg;
+        toastPill.classList.add('is-visible');
+        if (toastTimer) clearTimeout(toastTimer);
+        toastTimer = setTimeout(function () {
+          toastPill.classList.remove('is-visible');
+        }, 2800);
+      }
+
+      window.onerror = function (message, source, lineno, colno) {
+        showError('Runtime Error: ' + message + ' (' + (lineno || 0) + ':' + (colno || 0) + ')');
+        return false;
+      };
+
+      window.onunhandledrejection = function (event) {
+        const reason = event && event.reason ? (event.reason.message || String(event.reason)) : 'Unhandled promise rejection';
+        showError('Async Error: ' + reason);
+      };
+
+      if (typeof THREE === 'undefined') {
+        showError('Three.js r128 failed to load from CDN. Check connection and reload.');
+        return;
+      }
+
+      /* =========================================================================
+       * 4. PRNG, COORDINATE CONVERSION & EDGE HASHING
+       * ========================================================================= */
+      function mulberry32(seed) {
+        let a = seed >>> 0;
+        return function () {
+          a |= 0;
+          a = (a + 0x6D2B79F5) | 0;
+          let t = Math.imul(a ^ (a >>> 15), 1 | a);
+          t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+      }
+
+      function edgeKey(ax, ay, bx, by, paneSeed, subIdx) {
+        const qx1 = Math.round(ax * 4000), qy1 = Math.round(ay * 4000);
+        const qx2 = Math.round(bx * 4000), qy2 = Math.round(by * 4000);
+        let k1, k2, k3, k4;
+        if (qx1 < qx2 || (qx1 === qx2 && qy1 <= qy2)) {
+          k1 = qx1; k2 = qy1; k3 = qx2; k4 = qy2;
+        } else {
+          k1 = qx2; k2 = qy2; k3 = qx1; k4 = qy1;
+        }
+        let h = (paneSeed * 374761393) | 0;
+        h = (Math.imul(h ^ k1, 668265263) + k2) | 0;
+        h = (Math.imul(h ^ k3, 2246822519) + k4) | 0;
+        h = Math.imul(h ^ (subIdx * 3266489917), 374761393) | 0;
+        return (((h ^ (h >>> 13)) >>> 0) / 4294967296) * 2 - 1;
+      }
+
+      function housePixelToWorld(px, py, pw, ph) {
+        const cx = ((px + pw * 0.5) / 1600 - 0.5) * HOUSE_W;
+        const cy = HOUSE_Y + (0.5 - (py + ph * 0.5) / 1200) * HOUSE_H;
+        const halfW = (pw / 1600) * HOUSE_W * 0.5;
+        const halfH = (ph / 1200) * HOUSE_H * 0.5;
+        return { cx, cy, halfW, halfH };
+      }
+
+      function isBezelEdge(a, b, unit) {
+        const tol = unit.DIST_TOL * 1.15;
+        const hw = unit.halfW, hh = unit.halfH;
+        return (
+          (Math.abs(a.x + hw) <= tol && Math.abs(b.x + hw) <= tol) ||
+          (Math.abs(a.x - hw) <= tol && Math.abs(b.x - hw) <= tol) ||
+          (Math.abs(a.y + hh) <= tol && Math.abs(b.y + hh) <= tol) ||
+          (Math.abs(a.y - hh) <= tol && Math.abs(b.y - hh) <= tol)
+        );
+      }
+
+      /* =========================================================================
+       * 5. PROCEDURAL WEB AUDIO SYNTHESIZER
+       * ========================================================================= */
+      const audio = {
+        unlock: function () {
+          try {
+            const AudioCtor = window.AudioContext || window.webkitAudioContext;
+            if (!AudioCtor) return;
+            if (!audioCtx) audioCtx = new AudioCtor();
+            if (audioCtx.state === 'suspended') audioCtx.resume();
+          } catch (e) {}
+        },
+        playClick: function () {
+          if (!state.soundOn || !audioCtx || audioCtx.state !== 'running') return;
+          try {
+            const now = audioCtx.currentTime;
+            const osc = audioCtx.createOscillator();
+            const g = audioCtx.createGain();
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(920, now);
+            osc.frequency.exponentialRampToValueAtTime(480, now + 0.045);
+            g.gain.setValueAtTime(0.08, now);
+            g.gain.exponentialRampToValueAtTime(0.001, now + 0.05);
+            osc.connect(g);
+            g.connect(audioCtx.destination);
+            osc.start(now);
+            osc.stop(now + 0.055);
+          } catch (e) {}
+        },
+        playLaunch: function (rNorm, pNorm) {
+          if (!state.soundOn || !audioCtx || audioCtx.state !== 'running') return;
+          try {
+            const now = audioCtx.currentTime;
+            const osc = audioCtx.createOscillator();
+            const g = audioCtx.createGain();
+            osc.type = 'triangle';
+            osc.frequency.setValueAtTime(165 + (1 - Math.min(1, rNorm * 0.45)) * 60, now);
+            osc.frequency.exponentialRampToValueAtTime(44, now + 0.13);
+            g.gain.setValueAtTime(0.001, now);
+            g.gain.linearRampToValueAtTime(0.15 + pNorm * 0.12, now + 0.012);
+            g.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+            osc.connect(g);
+            g.connect(audioCtx.destination);
+            osc.start(now);
+            osc.stop(now + 0.16);
+          } catch (e) {}
+        },
+        playBreach: function (paneIdx, intensity, normX, isSecondary) {
+          if (!state.soundOn || !audioCtx || audioCtx.state !== 'running') return;
+          try {
+            const now = audioCtx.currentTime;
+            const dur = isSecondary ? 0.14 : 0.23;
+            const bufLen = Math.floor(audioCtx.sampleRate * dur);
+            const buf = audioCtx.createBuffer(1, bufLen, audioCtx.sampleRate);
+            const data = buf.getChannelData(0);
+            for (let i = 0; i < bufLen; i++) {
+              data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufLen * 0.26));
+            }
+            const src = audioCtx.createBufferSource();
+            src.buffer = buf;
+
+            const bp = audioCtx.createBiquadFilter();
+            bp.type = 'bandpass';
+            bp.frequency.setValueAtTime((isSecondary ? 3100 : 2400) + paneIdx * 220 + (Math.random() - 0.5) * 380, now);
+            bp.Q.setValueAtTime(isSecondary ? 3.4 : 2.5, now);
+
+            const g = audioCtx.createGain();
+            g.gain.setValueAtTime((isSecondary ? 0.12 : 0.22) + intensity * 0.06, now);
+            g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+            src.connect(bp);
+            if (typeof audioCtx.createStereoPanner === 'function') {
+              const pan = audioCtx.createStereoPanner();
+              pan.pan.setValueAtTime(Math.max(-0.85, Math.min(0.85, normX || 0)), now);
+              bp.connect(pan);
+              pan.connect(g);
+            } else {
+              bp.connect(g);
+            }
+            g.connect(audioCtx.destination);
+            src.start(now);
+
+            const tinkles = isSecondary ? 2 : (3 + Math.floor(Math.random() * 3));
+            for (let k = 0; k < tinkles; k++) {
+              const tStart = now + 0.015 + Math.random() * 0.15;
+              const osc = audioCtx.createOscillator();
+              const tg = audioCtx.createGain();
+              osc.type = 'sine';
+              osc.frequency.setValueAtTime(3400 + Math.random() * 4000, tStart);
+              tg.gain.setValueAtTime(isSecondary ? 0.03 : 0.05, tStart);
+              tg.gain.exponentialRampToValueAtTime(0.0008, tStart + 0.1 + Math.random() * 0.12);
+              osc.connect(tg);
+              tg.connect(audioCtx.destination);
+              osc.start(tStart);
+              osc.stop(tStart + 0.23);
+            }
+          } catch (e) {}
+        },
+        playStopThud: function () {
+          if (!state.soundOn || !audioCtx || audioCtx.state !== 'running') return;
+          try {
+            const now = audioCtx.currentTime;
+            const osc = audioCtx.createOscillator();
+            const g = audioCtx.createGain();
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(145, now);
+            osc.frequency.exponentialRampToValueAtTime(46, now + 0.16);
+            g.gain.setValueAtTime(0.2, now);
+            g.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+            osc.connect(g);
+            g.connect(audioCtx.destination);
+            osc.start(now);
+            osc.stop(now + 0.2);
+          } catch (e) {}
+        },
+        playBrickKnock: function (normX) {
+          if (!state.soundOn || !audioCtx || audioCtx.state !== 'running') return;
+          try {
+            const now = audioCtx.currentTime;
+            const osc = audioCtx.createOscillator();
+            const g = audioCtx.createGain();
+            osc.type = 'triangle';
+            osc.frequency.setValueAtTime(210 + Math.random() * 45, now);
+            osc.frequency.exponentialRampToValueAtTime(62, now + 0.09);
+            g.gain.setValueAtTime(0.22, now);
+            g.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+            osc.connect(g);
+            if (typeof audioCtx.createStereoPanner === 'function') {
+              const pan = audioCtx.createStereoPanner();
+              pan.pan.setValueAtTime(Math.max(-0.85, Math.min(0.85, normX || 0)), now);
+              g.connect(pan);
+              pan.connect(audioCtx.destination);
+            } else {
+              g.connect(audioCtx.destination);
+            }
+            osc.start(now);
+            osc.stop(now + 0.12);
+          } catch (e) {}
+        },
+        playClink: function (volumeScale, isSettle) {
+          if (!state.soundOn || !audioCtx || audioCtx.state !== 'running') return;
+          const tNow = performance.now();
+          if (isSettle) {
+            if (tNow - lastSettleTime < 42 || activeClinkVoices > 6) return;
+            lastSettleTime = tNow;
+          } else {
+            if (tNow - lastClinkTime < 30 || activeClinkVoices > 7) return;
+            lastClinkTime = tNow;
+          }
+          try {
+            activeClinkVoices++;
+            const now = audioCtx.currentTime;
+            const osc = audioCtx.createOscillator();
+            const g = audioCtx.createGain();
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime((isSettle ? 4600 : 3800) + Math.random() * 2200, now);
+            const amp = Math.min(0.05, 0.015 + (volumeScale || 0.5) * 0.028);
+            g.gain.setValueAtTime(amp, now);
+            g.gain.exponentialRampToValueAtTime(0.0008, now + 0.065 + Math.random() * 0.04);
+            osc.connect(g);
+            g.connect(audioCtx.destination);
+            osc.onended = function () { activeClinkVoices = Math.max(0, activeClinkVoices - 1); };
+            osc.start(now);
+            osc.stop(now + 0.12);
+          } catch (e) {
+            activeClinkVoices = Math.max(0, activeClinkVoices - 1);
+          }
+        }
+      };
+
+      /* =========================================================================
+       * 6. PROCEDURAL ARTWORK: TWILIGHT SKY DOME, 4-WINDOW HOUSE, 4 INTERIORS, GROUND
+       * ========================================================================= */
+      function generateSkyDomeTexture() {
+        const c = document.createElement('canvas');
+        c.width = 512;
+        c.height = 512;
+        const ctx = c.getContext('2d');
+        const grad = ctx.createLinearGradient(0, 0, 0, 512);
+        grad.addColorStop(0.0, '#040814');
+        grad.addColorStop(0.32, '#0f172a');
+        grad.addColorStop(0.50, '#312e81');
+        grad.addColorStop(0.58, '#831843');
+        grad.addColorStop(0.64, '#c2410c');
+        grad.addColorStop(0.75, '#1e293b');
+        grad.addColorStop(1.0, '#090d16');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, 512, 512);
+
+        // Stars in upper hemisphere
+        const r = mulberry32(2026);
+        ctx.fillStyle = 'rgba(241, 245, 249, 0.78)';
+        for (let i = 0; i < 120; i++) {
+          const sx = r() * 512, sy = r() * 220, sr = 0.5 + r() * 1.3;
+          ctx.beginPath(); ctx.arc(sx, sy, sr, 0, Math.PI * 2); ctx.fill();
+        }
+        const tex = new THREE.CanvasTexture(c);
+        tex.needsUpdate = true;
+        return tex;
+      }
+
+      function generateHouseFacadeTexture() {
+        const W = 1600, H = 1200;
+        const c = document.createElement('canvas');
+        c.width = W;
+        c.height = H;
+        const ctx = c.getContext('2d');
+        ctx.clearRect(0, 0, W, H);
+        const rand = mulberry32(1984);
+
+        // 1. Chimney
+        ctx.fillStyle = '#6e2e24';
+        ctx.fillRect(1140, 48, 128, 225);
+        ctx.fillStyle = '#64748b';
+        ctx.fillRect(1126, 40, 156, 22);
+        ctx.fillStyle = '#7c3424';
+        ctx.fillRect(1158, 10, 32, 34);
+        ctx.fillRect(1216, 10, 32, 34);
+
+        // 2. Pitched Slate Roof
+        ctx.beginPath();
+        ctx.moveTo(95, 295);
+        ctx.lineTo(255, 86);
+        ctx.lineTo(1345, 86);
+        ctx.lineTo(1505, 295);
+        ctx.closePath();
+        const roofGrad = ctx.createLinearGradient(0, 86, 0, 295);
+        roofGrad.addColorStop(0, '#334155');
+        roofGrad.addColorStop(1, '#0f172a');
+        ctx.fillStyle = roofGrad;
+        ctx.fill();
+
+        ctx.save();
+        ctx.clip();
+        for (let row = 0; row < 8; row++) {
+          const y = 94 + row * 26;
+          ctx.strokeStyle = 'rgba(0, 0, 0, 0.35)';
+          ctx.lineWidth = 2;
+          ctx.beginPath(); ctx.moveTo(90, y); ctx.lineTo(1510, y); ctx.stroke();
+          for (let col = 0; col < 34; col++) {
+            const x = 100 + col * 44 + (row % 2) * 22;
+            ctx.fillStyle = rand() > 0.5 ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.08)';
+            ctx.fillRect(x, y, 42, 24);
+          }
+        }
+        ctx.restore();
+        ctx.fillStyle = '#334155';
+        ctx.fillRect(245, 76, 1110, 14);
+        ctx.fillStyle = '#0f172a';
+        ctx.fillRect(88, 286, 1424, 18);
+
+        // 3. Red-Brick Facade Wall
+        const wallX = 148, wallY = 304, wallW = 1304, wallH = 896;
+        ctx.fillStyle = '#783226';
+        ctx.fillRect(wallX, wallY, wallW, wallH);
+
+        const brickH = 22, brickW = 54;
+        for (let r = 0; r < Math.ceil(wallH / brickH); r++) {
+          const by = wallY + r * brickH;
+          const offset = (r % 2) * (brickW * 0.5);
+          for (let col = -1; col < Math.ceil(wallW / brickW) + 1; col++) {
+            const bx = wallX + col * brickW + offset;
+            if (bx + brickW < wallX || bx > wallX + wallW) continue;
+            const shade = (rand() - 0.5) * 28;
+            const cr = Math.min(255, Math.max(0, 128 + shade));
+            const cg = Math.min(255, Math.max(0, 54 + shade * 0.6));
+            const cb = Math.min(255, Math.max(0, 41 + shade * 0.5));
+            ctx.fillStyle = 'rgb(' + Math.round(cr) + ',' + Math.round(cg) + ',' + Math.round(cb) + ')';
+            const rx = Math.max(wallX, bx + 2);
+            const rw = Math.min(wallX + wallW, bx + brickW - 2) - rx;
+            if (rw > 1) ctx.fillRect(rx, by + 2, rw, brickH - 3);
+          }
+        }
+
+        // 4. Limestone Belt Course & Quoins
+        ctx.fillStyle = '#a8a29e';
+        ctx.fillRect(wallX - 8, 686, wallW + 16, 26);
+        ctx.fillStyle = '#e7e5e4';
+        ctx.fillRect(wallX - 8, 686, wallW + 16, 5);
+
+        for (let q = 0; q < 16; q++) {
+          const qy = wallY + 10 + q * 54;
+          const qw = (q % 2 === 0) ? 58 : 38;
+          ctx.fillStyle = '#a8a29e';
+          ctx.fillRect(wallX - 4, qy, qw, 44);
+          ctx.fillRect(wallX + wallW - qw + 4, qy, qw, 44);
+          ctx.strokeStyle = 'rgba(0,0,0,0.28)';
+          ctx.lineWidth = 2;
+          ctx.strokeRect(wallX - 4, qy, qw, 44);
+          ctx.strokeRect(wallX + wallW - qw + 4, qy, qw, 44);
+        }
+
+        // 5. Front Door, Fanlight & Glowing Porch Lantern
+        const doorX = 716, doorY = 824, doorW = 168, doorH = 342;
+        ctx.fillStyle = '#a8a29e';
+        ctx.fillRect(doorX - 18, doorY - 12, doorW + 36, doorH + 12);
+        ctx.beginPath();
+        ctx.arc(800, doorY, doorW * 0.5, Math.PI, 0);
+        ctx.closePath();
+        const fanGrad = ctx.createRadialGradient(800, doorY - 10, 6, 800, doorY - 10, 88);
+        fanGrad.addColorStop(0, '#fef08a');
+        fanGrad.addColorStop(1, '#d97706');
+        ctx.fillStyle = fanGrad;
+        ctx.fill();
+        ctx.strokeStyle = '#1e293b'; ctx.lineWidth = 4; ctx.stroke();
+
+        ctx.fillStyle = '#0f172a';
+        ctx.fillRect(doorX, doorY, doorW, doorH);
+        ctx.strokeStyle = 'rgba(255,255,255,0.14)'; ctx.lineWidth = 3;
+        ctx.strokeRect(doorX + 18, doorY + 24, 54, 120);
+        ctx.strokeRect(doorX + 96, doorY + 24, 54, 120);
+        ctx.strokeRect(doorX + 18, doorY + 170, 54, 134);
+        ctx.strokeRect(doorX + 96, doorY + 170, 54, 134);
+        ctx.fillStyle = '#facc15';
+        ctx.beginPath(); ctx.arc(doorX + 144, doorY + 168, 7, 0, Math.PI * 2); ctx.fill();
+
+        ctx.fillStyle = '#a8a29e';
+        ctx.fillRect(doorX - 30, 1164, doorW + 60, 36);
+
+        const lx = 800, ly = 728;
+        const halo = ctx.createRadialGradient(lx, ly, 4, lx, ly, 92);
+        halo.addColorStop(0, 'rgba(253, 224, 71, 0.88)');
+        halo.addColorStop(0.4, 'rgba(251, 146, 60, 0.3)');
+        halo.addColorStop(1, 'rgba(251, 146, 60, 0)');
+        ctx.fillStyle = halo;
+        ctx.beginPath(); ctx.arc(lx, ly, 92, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#0f172a';
+        ctx.fillRect(lx - 12, ly - 16, 24, 30);
+        ctx.fillStyle = '#fef08a';
+        ctx.fillRect(lx - 7, ly - 10, 14, 18);
+
+        // 6. Climbing Ivy
+        const ivyColors = ['#064e3b', '#065f46', '#15803d'];
+        for (let i = 0; i < 60; i++) {
+          const side = i % 2 === 0 ? (wallX + 6 + rand() * 70) : (wallX + wallW - 6 - rand() * 70);
+          const iy = wallY + 60 + rand() * (wallH - 120);
+          ctx.fillStyle = ivyColors[i % ivyColors.length];
+          ctx.beginPath();
+          ctx.ellipse(side, iy, 10 + rand() * 12, 7 + rand() * 9, rand() * Math.PI, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // 7. Punch 4 CRISP TRANSPARENT WINDOW CUTOUTS
+        ctx.save();
+        ctx.globalCompositeOperation = 'destination-out';
+        HOUSE_WINDOWS.forEach(function (w) {
+          ctx.fillStyle = '#000000';
+          ctx.fillRect(w.px, w.py, w.pw, w.ph);
+        });
+        ctx.restore();
+
+        const tex = new THREE.CanvasTexture(c);
+        tex.minFilter = THREE.LinearFilter;
+        tex.magFilter = THREE.LinearFilter;
+        if (renderer && renderer.capabilities) {
+          tex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+        }
+        tex.needsUpdate = true;
+        return tex;
+      }
+
+      function generateInteriorTexture(roomId) {
+        const c = document.createElement('canvas');
+        c.width = 512;
+        c.height = 384;
+        const ctx = c.getContext('2d');
+
+        if (roomId === 0) {
+          const bg = ctx.createRadialGradient(256, 220, 30, 256, 200, 320);
+          bg.addColorStop(0, '#92400e'); bg.addColorStop(1, '#29150c');
+          ctx.fillStyle = bg; ctx.fillRect(0, 0, 512, 384);
+          ctx.fillStyle = '#451a03';
+          for (let y = 75; y <= 265; y += 62) {
+            ctx.fillRect(30, y, 452, 10);
+            const cols = ['#b91c1c', '#1d4ed8', '#15803d', '#d97706', '#6d28d9'];
+            for (let bx = 42; bx < 460; bx += 22) {
+              ctx.fillStyle = cols[(bx + y) % cols.length];
+              ctx.fillRect(bx, y - 42, 16, 42);
+            }
+            ctx.fillStyle = '#451a03';
+          }
+          const lg = ctx.createRadialGradient(345, 290, 8, 345, 290, 145);
+          lg.addColorStop(0, 'rgba(254, 240, 138, 0.95)'); lg.addColorStop(1, 'rgba(254, 240, 138, 0)');
+          ctx.fillStyle = lg; ctx.fillRect(190, 140, 310, 240);
+          ctx.fillStyle = '#facc15';
+          ctx.beginPath(); ctx.moveTo(315, 305); ctx.lineTo(375, 305); ctx.lineTo(360, 265); ctx.lineTo(330, 265); ctx.closePath(); ctx.fill();
+        } else if (roomId === 1) {
+          const bg = ctx.createLinearGradient(0, 0, 0, 384);
+          bg.addColorStop(0, '#312e81'); bg.addColorStop(1, '#1e1b4b');
+          ctx.fillStyle = bg; ctx.fillRect(0, 0, 512, 384);
+          const pg = ctx.createRadialGradient(256, 120, 10, 256, 120, 220);
+          pg.addColorStop(0, 'rgba(253, 224, 71, 0.78)'); pg.addColorStop(1, 'rgba(253, 224, 71, 0)');
+          ctx.fillStyle = pg; ctx.fillRect(0, 0, 512, 384);
+          ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = 4;
+          ctx.beginPath(); ctx.moveTo(256, 0); ctx.lineTo(256, 98); ctx.stroke();
+          ctx.fillStyle = '#fef08a'; ctx.beginPath(); ctx.arc(256, 114, 26, Math.PI, 0); ctx.fill();
+          ctx.fillStyle = '#f59e0b'; ctx.fillRect(184, 175, 144, 96);
+          ctx.fillStyle = '#38bdf8'; ctx.fillRect(194, 185, 124, 76);
+          ctx.fillStyle = 'rgba(190, 24, 93, 0.55)'; ctx.fillRect(0, 0, 74, 384); ctx.fillRect(438, 0, 74, 384);
+        } else if (roomId === 2) {
+          const bg = ctx.createRadialGradient(256, 300, 20, 256, 260, 320);
+          bg.addColorStop(0, '#ea580c'); bg.addColorStop(0.5, '#7c2d12'); bg.addColorStop(1, '#1c1917');
+          ctx.fillStyle = bg; ctx.fillRect(0, 0, 512, 384);
+          ctx.fillStyle = '#292524'; ctx.fillRect(140, 210, 232, 174);
+          ctx.fillStyle = '#0c0a09'; ctx.fillRect(178, 252, 156, 132);
+          ctx.fillStyle = '#f97316'; ctx.beginPath(); ctx.arc(256, 355, 48, Math.PI, 0); ctx.fill();
+          ctx.fillStyle = '#fef08a'; ctx.beginPath(); ctx.arc(256, 360, 28, Math.PI, 0); ctx.fill();
+          ctx.fillStyle = '#1c1917'; ctx.fillRect(36, 248, 108, 136); ctx.fillRect(24, 290, 128, 94);
+        } else {
+          const bg = ctx.createRadialGradient(256, 160, 15, 256, 190, 300);
+          bg.addColorStop(0, '#d97706'); bg.addColorStop(0.55, '#451a03'); bg.addColorStop(1, '#171717');
+          ctx.fillStyle = bg; ctx.fillRect(0, 0, 512, 384);
+          ctx.fillStyle = '#78350f'; ctx.fillRect(50, 145, 412, 14); ctx.fillRect(50, 240, 412, 14);
+          ctx.fillStyle = '#e2e8f0';
+          [90, 140, 190, 330, 380].forEach(function (px) {
+            ctx.beginPath(); ctx.arc(px, 126, 18, 0, Math.PI * 2); ctx.fill();
+          });
+          const kg = ctx.createRadialGradient(256, 90, 8, 256, 90, 160);
+          kg.addColorStop(0, 'rgba(254, 249, 195, 0.92)'); kg.addColorStop(1, 'rgba(254, 249, 195, 0)');
+          ctx.fillStyle = kg; ctx.fillRect(0, 0, 512, 260);
+          ctx.fillStyle = '#fef9c3'; ctx.beginPath(); ctx.arc(256, 88, 22, 0, Math.PI * 2); ctx.fill();
+        }
+
+        const tex = new THREE.CanvasTexture(c);
+        tex.needsUpdate = true;
+        return tex;
+      }
+
+      function generateGroundTexture() {
+        const c = document.createElement('canvas');
+        c.width = 512;
+        c.height = 512;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#1e293b';
+        ctx.fillRect(0, 0, 512, 512);
+        const r = mulberry32(909);
+        for (let row = 0; row < 16; row++) {
+          const y = row * 32;
+          const off = (row % 2) * 20;
+          for (let col = -1; col < 14; col++) {
+            const x = col * 40 + off;
+            const v = 50 + Math.floor((r() - 0.5) * 28);
+            ctx.fillStyle = 'rgb(' + v + ',' + (v + 4) + ',' + (v + 12) + ')';
+            ctx.fillRect(x + 2, y + 2, 36, 28);
+          }
+        }
+        const tex = new THREE.CanvasTexture(c);
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.RepeatWrapping;
+        tex.repeat.set(6, 6);
+        tex.needsUpdate = true;
+        return tex;
+      }
+
+      /* =========================================================================
+       * 7. VR COURTYARD <-> PASSTHROUGH MR ENVIRONMENT TOGGLE
+       * ========================================================================= */
+      function applyEnvironmentMode(mode) {
+        state.envMode = mode;
+        const isMR = (mode === 'mr');
+
+        if (isMR) {
+          renderer.setClearColor(0x000000, 0);
+          scene.background = null;
+          if (skyDomeMesh) skyDomeMesh.visible = false;
+          if (opaqueFloorMesh) opaqueFloorMesh.visible = false;
+          if (shadowFloorMesh) shadowFloorMesh.visible = true;
+          document.body.classList.add('mr-preview-bg');
+        } else {
+          renderer.setClearColor(0x070b16, 1);
+          if (skyDomeMesh) skyDomeMesh.visible = true;
+          if (opaqueFloorMesh) opaqueFloorMesh.visible = true;
+          if (shadowFloorMesh) shadowFloorMesh.visible = false;
+          document.body.classList.remove('mr-preview-bg');
+        }
+
+        const btnEnv = document.getElementById('btn-env-toggle');
+        if (btnEnv) btnEnv.textContent = isMR ? 'Env: MR' : 'Env: VR';
+        setActiveSeg('[data-env]', 'data-env', mode);
+        renderXRPanel();
+      }
+
+      /* =========================================================================
+       * 8. FLOOR HEIGHT-MAP ACCUMULATION (36x24 grid at y = 0)
+       * ========================================================================= */
+      function resetFloorHeightMap() {
+        floorHeightGrid.fill(0);
+      }
+
+      function worldToFloorCell(x, z) {
+        const u = Math.max(0, Math.min(0.9999, (x - floorBounds.minX) / (floorBounds.maxX - floorBounds.minX)));
+        const v = Math.max(0, Math.min(0.9999, (z - floorBounds.minZ) / (floorBounds.maxZ - floorBounds.minZ)));
+        return { col: Math.floor(u * HEIGHT_COLS), row: Math.floor(v * HEIGHT_ROWS) };
+      }
+
+      function sampleFloorHeight(x, z) {
+        const cell = worldToFloorCell(x, z);
+        return floorBounds.baseY + floorHeightGrid[cell.row * HEIGHT_COLS + cell.col];
+      }
+
+      function sampleFloorNormal(x, z) {
+        const dx = (floorBounds.maxX - floorBounds.minX) / HEIGHT_COLS;
+        const dz = (floorBounds.maxZ - floorBounds.minZ) / HEIGHT_ROWS;
+        const hL = sampleFloorHeight(x - dx, z);
+        const hR = sampleFloorHeight(x + dx, z);
+        const hD = sampleFloorHeight(x, z - dz);
+        const hU = sampleFloorHeight(x, z + dz);
+        const nx = hL - hR, nz = hD - hU, ny = Math.max(0.18, 2.0 * Math.min(dx, dz));
+        const len = Math.hypot(nx, ny, nz) || 1;
+        return { x: nx / len, y: ny / len, z: nz / len };
+      }
+
+      function depositFloorHeight(x, z, amount) {
+        const cell = worldToFloorCell(x, z);
+        const maxPileH = 0.22; // 22cm max glass mound in metric scale
+        for (let dr = -1; dr <= 1; dr++) {
+          for (let dc = -1; dc <= 1; dc++) {
+            const r = cell.row + dr, c = cell.col + dc;
+            if (r < 0 || r >= HEIGHT_ROWS || c < 0 || c >= HEIGHT_COLS) continue;
+            const w = (dr === 0 && dc === 0) ? 1.0 : ((Math.abs(dr) + Math.abs(dc) === 1) ? 0.55 : 0.3);
+            const idx = r * HEIGHT_COLS + c;
+            floorHeightGrid[idx] = Math.min(maxPileH, floorHeightGrid[idx] + amount * w);
+          }
+        }
+      }
+
+      /* =========================================================================
+       * 9. CONVEX POLYGON MATH & EXACT COMPLEMENTARY SPLITTING
+       * ========================================================================= */
+      function signedPolygonArea(poly) {
+        let s = 0;
+        for (let i = 0; i < poly.length; i++) {
+          const a = poly[i], b = poly[(i + 1) % poly.length];
+          s += a.x * b.y - b.x * a.y;
+        }
+        return s * 0.5;
+      }
+
+      function ensureCCW(poly) {
+        if (!poly || poly.length < 3) return [];
+        return signedPolygonArea(poly) < 0 ? poly.slice().reverse() : poly;
+      }
+
+      function polygonArea(poly) {
+        return Math.abs(signedPolygonArea(poly));
+      }
+
+      function polygonCentroid(poly) {
+        let cx = 0, cy = 0;
+        for (let i = 0; i < poly.length; i++) { cx += poly[i].x; cy += poly[i].y; }
+        return { x: cx / poly.length, y: cy / poly.length };
+      }
+
+      function polygonAABB(poly) {
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        for (let i = 0; i < poly.length; i++) {
+          const p = poly[i];
+          if (p.x < minX) minX = p.x;
+          if (p.y < minY) minY = p.y;
+          if (p.x > maxX) maxX = p.x;
+          if (p.y > maxY) maxY = p.y;
+        }
+        return { minX, minY, maxX, maxY };
+      }
+
+      function polygonBoundingRadius(poly, c) {
+        let r = 0;
+        for (let i = 0; i < poly.length; i++) {
+          const d = Math.hypot(poly[i].x - c.x, poly[i].y - c.y);
+          if (d > r) r = d;
+        }
+        return r;
+      }
+
+      function clipConvexByHalfPlane(poly, px, py, nx, ny) {
+        if (!poly || poly.length < 3) return [];
+        const out = [];
+        for (let i = 0; i < poly.length; i++) {
+          const a = poly[i], b = poly[(i + 1) % poly.length];
+          const da = (a.x - px) * nx + (a.y - py) * ny;
+          const db = (b.x - px) * nx + (b.y - py) * ny;
+          const aIn = da >= -1e-6, bIn = db >= -1e-6;
+
+          if (aIn && bIn) {
+            out.push({ x: b.x, y: b.y });
+          } else if (aIn && !bIn) {
+            const denom = da - db;
+            if (Math.abs(denom) > 1e-8) {
+              const t = da / denom;
+              out.push({ x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y) });
+            }
+          } else if (!aIn && bIn) {
+            const denom = da - db;
+            if (Math.abs(denom) > 1e-8) {
+              const t = da / denom;
+              out.push({ x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y) });
+            }
+            out.push({ x: b.x, y: b.y });
+          }
+        }
+        if (out.length < 3) return [];
+        return ensureCCW(out);
+      }
+
+      function splitPolygonByLine(poly, px, py, nx, ny) {
+        return {
+          pos: clipConvexByHalfPlane(poly, px, py, nx, ny),
+          neg: clipConvexByHalfPlane(poly, px, py, -nx, -ny)
+        };
+      }
+
+      function pointInConvexPolygon(px, py, poly) {
+        if (!poly || poly.length < 3) return false;
+        const tol = -0.004;
+        for (let i = 0; i < poly.length; i++) {
+          const a = poly[i], b = poly[(i + 1) % poly.length];
+          if ((b.x - a.x) * (py - a.y) - (b.y - a.y) * (px - a.x) < tol) return false;
+        }
+        return true;
+      }
+
+      function circleOverlapsPolygon(cx, cy, r, poly, aabb) {
+        if (cx + r < aabb.minX || cx - r > aabb.maxX || cy + r < aabb.minY || cy - r > aabb.maxY) return false;
+        if (pointInConvexPolygon(cx, cy, poly)) return true;
+        const r2 = r * r;
+        for (let i = 0; i < poly.length; i++) {
+          const a = poly[i], b = poly[(i + 1) % poly.length];
+          const abx = b.x - a.x, aby = b.y - a.y;
+          const ab2 = abx * abx + aby * aby;
+          let t = 0;
+          if (ab2 > 1e-8) t = Math.max(0, Math.min(1, ((cx - a.x) * abx + (cy - a.y) * aby) / ab2));
+          const dx = cx - (a.x + t * abx), dy = cy - (a.y + t * aby);
+          if (dx * dx + dy * dy <= r2) return true;
+        }
+        return false;
+      }
+
+      function clipSegmentToConvexPoly(x1, y1, x2, y2, poly) {
+        let t0 = 0, t1 = 1;
+        const dx = x2 - x1, dy = y2 - y1;
+        for (let i = 0; i < poly.length; i++) {
+          const a = poly[i], b = poly[(i + 1) % poly.length];
+          const nx = -(b.y - a.y), ny = (b.x - a.x);
+          const denom = dx * nx + dy * ny;
+          const num = (a.x - x1) * nx + (a.y - y1) * ny;
+          if (Math.abs(denom) < 1e-8) {
+            if (num > 0) return null;
+          } else {
+            const t = num / denom;
+            if (denom > 0) { if (t > t0) t0 = t; }
+            else { if (t < t1) t1 = t; }
+            if (t0 > t1) return null;
+          }
+        }
+        return { x1: x1 + dx * t0, y1: y1 + dy * t0, x2: x1 + dx * t1, y2: y1 + dy * t1 };
+      }
+
+      function insetPolygon(poly, factor) {
+        const c = polygonCentroid(poly);
+        return poly.map(function (p) {
+          return { x: c.x + (p.x - c.x) * factor, y: c.y + (p.y - c.y) * factor };
+        });
+      }
+
+      function buildJaggedVisualPoly(poly, paneSeed, isIntact, unit) {
+        if (isIntact || state.chaos < 0.04) return poly;
+        const c = polygonCentroid(poly);
+        let inradius = Infinity;
+        for (let i = 0; i < poly.length; i++) {
+          const a = poly[i], b = poly[(i + 1) % poly.length];
+          const ex = b.x - a.x, ey = b.y - a.y;
+          const elen = Math.hypot(ex, ey) || 1e-6;
+          const dist = Math.abs((c.x - a.x) * (-ey) + (c.y - a.y) * ex) / elen;
+          if (dist < inradius) inradius = dist;
+        }
+        if (inradius < 0.01 || polygonArea(poly) < unit.MIN_SHARD_AREA * 1.4) return poly;
+
+        const out = [];
+        for (let i = 0; i < poly.length; i++) {
+          const a = poly[i], b = poly[(i + 1) % poly.length];
+          out.push({ x: a.x, y: a.y });
+          if (isBezelEdge(a, b, unit)) continue;
+
+          const dx = b.x - a.x, dy = b.y - a.y;
+          const len = Math.hypot(dx, dy);
+          if (len < 0.04) continue;
+
+          const segs = len > 0.35 ? 4 : (len > 0.16 ? 3 : 2);
+          const qax = Math.round(a.x * 4000), qay = Math.round(a.y * 4000);
+          const qbx = Math.round(b.x * 4000), qby = Math.round(b.y * 4000);
+          const flip = (qax > qbx || (qax === qbx && qay > qby)) ? -1 : 1;
+          const nx = (-dy / len) * flip, ny = (dx / len) * flip;
+          const amp = Math.min(0.014 * (0.3 + 0.9 * state.chaos), len * 0.10, inradius * 0.22);
+
+          for (let s = 1; s < segs; s++) {
+            const t = s / segs;
+            const env = Math.sin(t * Math.PI);
+            const jitter = edgeKey(a.x, a.y, b.x, b.y, paneSeed, s) * amp * env;
+            out.push({ x: a.x + dx * t + nx * jitter, y: a.y + dy * t + ny * jitter });
+          }
+        }
+        return out;
+      }
+
+      /* =========================================================================
+       * 10. STEREO-SAFE GLASS MATERIALS, IDEMPOTENT DISPOSAL & SHARD CREATION
+       * ========================================================================= */
+      function getLayerMaterials(layerIdx, isIntact) {
+        const tintHex = LAYER_TINTS[layerIdx % LAYER_TINTS.length];
+        const depthFade = Math.max(0.58, 1.0 - layerIdx * 0.07);
+
+        // Stereo-safe specular glass material (looks crisp in both eyes on Quest 3)
+        const faceMat = new THREE.MeshPhongMaterial({
+          color: tintHex,
+          specular: 0xffffff,
+          shininess: 140,
+          emissive: 0x0c4a6e,
+          emissiveIntensity: isIntact ? 0.12 : 0.20,
+          transparent: true,
+          opacity: isIntact ? Math.max(0.18, 0.28 - layerIdx * 0.02) : Math.max(0.34, 0.48 - layerIdx * 0.025),
+          depthWrite: false,
+          side: THREE.DoubleSide
+        });
+
+        const edgeMat = new THREE.MeshLambertMaterial({
+          color: 0xe6f7ff,
+          emissive: 0x38bdf8,
+          emissiveIntensity: 0.52 * depthFade,
+          transparent: true,
+          opacity: 0.92,
+          side: THREE.FrontSide
+        });
+
+        const lineMat = new THREE.LineBasicMaterial({
+          color: 0xe6f7ff,
+          transparent: true,
+          opacity: Math.max(0.32, 0.56 - layerIdx * 0.04),
+          depthWrite: false
+        });
+
+        return { faceMat, edgeMat, lineMat };
+      }
+
+      function disposeShardVisuals(shard, pane) {
+        if (!shard || shard._disposed) return;
+        shard._disposed = true;
+
+        if (shard.microCracks) {
+          if (shard.microCracks.parent) shard.microCracks.parent.remove(shard.microCracks);
+          if (shard.microCracks.geometry) shard.microCracks.geometry.dispose();
+          shard.microCracks = null;
+        }
+        if (shard.crackLine) {
+          if (shard.crackLine.parent) shard.crackLine.parent.remove(shard.crackLine);
+          if (shard.crackLine.geometry) shard.crackLine.geometry.dispose();
+          shard.crackLine = null;
+        }
+        if (shard.mesh) {
+          if (shard.mesh.parent) shard.mesh.parent.remove(shard.mesh);
+          if (shard.mesh.geometry) shard.mesh.geometry.dispose();
+          shard.mesh = null;
+        }
+        if (shard.group) {
+          while (shard.group.children.length > 0) {
+            const ch = shard.group.children.pop();
+            if (ch.geometry) ch.geometry.dispose();
+          }
+          if (shard.group.parent) shard.group.parent.remove(shard.group);
+          shard.group = null;
+        }
+      }
+
+      function createShardVisuals(unit, pane, polyInput, isIntact) {
+        const logicalPoly = ensureCCW(polyInput);
+        const visualPoly = ensureCCW(buildJaggedVisualPoly(logicalPoly, pane.seed, isIntact, unit));
+        const n = visualPoly.length;
+        const c = polygonCentroid(logicalPoly);
+        const halfT = PANE_THICKNESS * 0.5;
+
+        const positions = [];
+        const normals = [];
+        const faceIdx = [];
+        const edgeIdx = [];
+
+        const pushV = function (x, y, z, nx, ny, nz) {
+          positions.push(x, y, z);
+          normals.push(nx, ny, nz);
+          return (positions.length / 3) - 1;
+        };
+
+        const tiltAmp = isIntact ? 0 : 0.04 * (0.25 + state.chaos);
+        const tnx = (Math.random() - 0.5) * tiltAmp;
+        const tny = (Math.random() - 0.5) * tiltAmp;
+        const fnLen = Math.hypot(tnx, tny, 1) || 1;
+        const fnx = tnx / fnLen, fny = tny / fnLen, fnz = 1 / fnLen;
+
+        for (let i = 0; i < n; i++) pushV(visualPoly[i].x - c.x, visualPoly[i].y - c.y, halfT, fnx, fny, fnz);
+        for (let i = 1; i < n - 1; i++) faceIdx.push(0, i, i + 1);
+
+        const bStart = positions.length / 3;
+        for (let i = 0; i < n; i++) pushV(visualPoly[i].x - c.x, visualPoly[i].y - c.y, -halfT, -fnx, -fny, -fnz);
+        for (let i = 1; i < n - 1; i++) faceIdx.push(bStart, bStart + i + 1, bStart + i);
+
+        for (let i = 0; i < n; i++) {
+          const a = visualPoly[i], b = visualPoly[(i + 1) % n];
+          const dx = b.x - a.x, dy = b.y - a.y;
+          const len = Math.hypot(dx, dy) || 1;
+          const nx = dy / len, ny = -dx / len;
+          const v0 = pushV(a.x - c.x, a.y - c.y, halfT, nx, ny, 0);
+          const v1 = pushV(b.x - c.x, b.y - c.y, halfT, nx, ny, 0);
+          const v2 = pushV(b.x - c.x, b.y - c.y, -halfT, nx, ny, 0);
+          const v3 = pushV(a.x - c.x, a.y - c.y, -halfT, nx, ny, 0);
+          edgeIdx.push(v0, v3, v1, v1, v3, v2);
+        }
+
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+        geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+        geo.setIndex(faceIdx.concat(edgeIdx));
+        geo.addGroup(0, faceIdx.length, 0);
+        geo.addGroup(faceIdx.length, edgeIdx.length, 1);
+
+        const mats = isIntact ? pane.intactMats : pane.shardMats;
+        const mesh = new THREE.Mesh(geo, [mats.faceMat, mats.edgeMat]);
+        mesh.castShadow = !isIntact;
+
+        // Internal fracture edges ONLY (skipping outer window/stack bezel edges)
+        const linePts = [];
+        if (!isIntact) {
+          for (let i = 0; i < n; i++) {
+            const a = visualPoly[i], b = visualPoly[(i + 1) % n];
+            if (isBezelEdge(a, b, unit)) continue;
+            linePts.push(a.x - c.x, a.y - c.y, halfT + 0.0012);
+            linePts.push(b.x - c.x, b.y - c.y, halfT + 0.0012);
+          }
+        }
+        let crackLine = null;
+        if (linePts.length >= 6) {
+          const lineGeo = new THREE.BufferGeometry();
+          lineGeo.setAttribute('position', new THREE.Float32BufferAttribute(linePts, 3));
+          crackLine = new THREE.LineSegments(lineGeo, mats.lineMat);
+        }
+
+        const group = new THREE.Group();
+        group.position.set(c.x, c.y, 0);
+        group.add(mesh);
+        if (crackLine) group.add(crackLine);
+        pane.group.add(group);
+
+        return { group, mesh, crackLine, microCracks: null, centroid: c };
+      }
+
+      function makeShardObject(unit, pane, polyInput, isIntact, generation) {
+        const poly = ensureCCW(polyInput);
+        const area = polygonArea(poly);
+        const aabb = polygonAABB(poly);
+        if (poly.length < 3 || area < unit.MIN_SHARD_AREA || Math.min(aabb.maxX - aabb.minX, aabb.maxY - aabb.minY) < unit.DIST_TOL * 0.85) {
+          const c = polygonCentroid(poly.length ? poly : [{ x: 0, y: 0 }]);
+          spawnSplinters(unit.cx + c.x, unit.cy + c.y, pane.z, -1, 3, 0xe6faff);
+          return null;
+        }
+        const vis = createShardVisuals(unit, pane, poly, isIntact);
+        const radius = polygonBoundingRadius(poly, vis.centroid);
+        return {
+          status: 'attached',
+          _disposed: false,
+          unitId: unit.id,
+          originPaneKey: unit.id + ':' + pane.index,
+          generation: generation || 0,
+          logicalPoly: poly,
+          area: area,
+          mass: Math.max(0.015, area * PANE_THICKNESS * 250.0),
+          radius: radius,
+          aabb: aabb,
+          centroid: vis.centroid,
+          isIntact: isIntact,
+          cracked: false,
+          group: vis.group,
+          mesh: vis.mesh,
+          crackLine: vis.crackLine,
+          microCracks: vis.microCracks,
+          vx: 0, vy: 0, vz: 0,
+          vrx: 0, vry: 0, vrz: 0,
+          hingeTimer: 0,
+          hingeAxisX: 1,
+          hingeAxisY: 0,
+          hingeSpeed: 3.5,
+          bounces: 0,
+          lastHitTimeByPane: {}
+        };
+      }
+
+      function detachShardToWorld(shard, unit, pane, newStatus) {
+        if (!shard || !shard.group) return;
+        const wx = unit.cx + shard.group.position.x;
+        const wy = unit.cy + shard.group.position.y;
+        const wz = pane ? pane.z : shard.group.position.z;
+        if (shard.group.parent !== shardRoot) {
+          if (shard.group.parent) shard.group.parent.remove(shard.group);
+          shard.group.position.set(wx, wy, wz);
+          shardRoot.add(shard.group);
+        }
+        shard.status = newStatus;
+        shard.lastHitTimeByPane[shard.originPaneKey] = simTime;
+        if (newStatus === 'falling') {
+          if (shard.crackLine) shard.crackLine.visible = false;
+          if (detachedShards.indexOf(shard) === -1) detachedShards.push(shard);
+        }
+      }
+
+      /* =========================================================================
+       * 11. FIXED-POINT BFS STRUCTURAL CONNECTIVITY & CLIPPED MICRO-CRACKS
+       * ========================================================================= */
+      function aabbOverlapExpanded(a, b, tol) {
+        return !(a.maxX + tol < b.minX || b.maxX + tol < a.minX || a.maxY + tol < b.minY || b.maxY + tol < a.minY);
+      }
+
+      function edgeOverlapLength(shardA, shardB, unit) {
+        const tol = unit.DIST_TOL;
+        if (!aabbOverlapExpanded(shardA.aabb, shardB.aabb, tol)) return 0;
+        const polyA = shardA.logicalPoly, polyB = shardB.logicalPoly;
+        let total = 0;
+
+        for (let i = 0; i < polyA.length; i++) {
+          const a1 = polyA[i], a2 = polyA[(i + 1) % polyA.length];
+          const ax = a2.x - a1.x, ay = a2.y - a1.y;
+          const lenA = Math.hypot(ax, ay);
+          if (lenA < 1e-5) continue;
+          const dxA = ax / lenA, dyA = ay / lenA;
+
+          for (let j = 0; j < polyB.length; j++) {
+            const b1 = polyB[j], b2 = polyB[(j + 1) % polyB.length];
+            const bx = b2.x - b1.x, by = b2.y - b1.y;
+            const lenB = Math.hypot(bx, by);
+            if (lenB < 1e-5) continue;
+            const dxB = bx / lenB, dyB = by / lenB;
+
+            if (Math.abs(dxA * dxB + dyA * dyB) < 0.99) continue;
+            if (Math.abs((b1.x - a1.x) * -dyA + (b1.y - a1.y) * dxA) > tol) continue;
+            if (Math.abs((b2.x - a1.x) * -dyA + (b2.y - a1.y) * dxA) > tol) continue;
+
+            const p1 = (b1.x - a1.x) * dxA + (b1.y - a1.y) * dyA;
+            const p2 = (b2.x - a1.x) * dxA + (b2.y - a1.y) * dyA;
+            const overlap = Math.min(lenA, Math.max(p1, p2)) - Math.max(0, Math.min(p1, p2));
+            if (overlap > 0) total += overlap;
+          }
+        }
+        return total;
+      }
+
+      function isBezelAnchored(shard, unit) {
+        const tol = unit.DIST_TOL;
+        const hw = unit.halfW, hh = unit.halfH;
+        const poly = shard.logicalPoly;
+        let contact = 0;
+        for (let i = 0; i < poly.length; i++) {
+          const a = poly[i], b = poly[(i + 1) % poly.length];
+          const len = Math.hypot(b.x - a.x, b.y - a.y);
+          if (len < 1e-5) continue;
+          if (Math.abs(a.x + hw) <= tol && Math.abs(b.x + hw) <= tol) contact += len;
+          else if (Math.abs(a.x - hw) <= tol && Math.abs(b.x - hw) <= tol) contact += len;
+          else if (Math.abs(a.y + hh) <= tol && Math.abs(b.y + hh) <= tol) contact += len;
+          else if (Math.abs(a.y - hh) <= tol && Math.abs(b.y - hh) <= tol) contact += len;
+        }
+        if (contact < unit.MIN_BEZEL_CONTACT) return false;
+        return (contact / Math.sqrt(Math.max(shard.area, 1e-6))) >= 0.14;
+      }
+
+      function enforceStructuralConnectivity(unit, pane) {
+        let changed = true, iter = 0, anyDropped = false;
+
+        while (changed && iter < 10) {
+          changed = false;
+          iter++;
+          const list = pane.attachedShards;
+          const n = list.length;
+          if (n === 0) break;
+
+          const adj = new Array(n);
+          for (let i = 0; i < n; i++) adj[i] = [];
+
+          for (let i = 0; i < n; i++) {
+            for (let j = i + 1; j < n; j++) {
+              const ov = edgeOverlapLength(list[i], list[j], unit);
+              if (ov >= unit.MIN_EDGE_OVERLAP) {
+                adj[i].push({ idx: j, ov: ov });
+                adj[j].push({ idx: i, ov: ov });
+              }
+            }
+          }
+
+          const supported = new Uint8Array(n);
+          const q = [];
+          for (let i = 0; i < n; i++) {
+            if (isBezelAnchored(list[i], unit)) { supported[i] = 1; q.push(i); }
+          }
+
+          let head = 0;
+          while (head < q.length) {
+            const u = q[head++];
+            const nb = adj[u];
+            for (let k = 0; k < nb.length; k++) {
+              const v = nb[k].idx;
+              if (!supported[v]) { supported[v] = 1; q.push(v); }
+            }
+          }
+
+          const dropSet = new Set();
+          const visited = new Uint8Array(n);
+          for (let i = 0; i < n; i++) {
+            if (supported[i] || visited[i]) continue;
+            const comp = [], cq = [i];
+            visited[i] = 1;
+            let ch = 0;
+            while (ch < cq.length) {
+              const u = cq[ch++];
+              comp.push(u);
+              const nb = adj[u];
+              for (let k = 0; k < nb.length; k++) {
+                const v = nb[k].idx;
+                if (!supported[v] && !visited[v]) { visited[v] = 1; cq.push(v); }
+              }
+            }
+
+            const compVX = (Math.random() - 0.5) * 0.35;
+            const compVY = -(0.5 + Math.random() * 0.6);
+            const compVZ = (Math.random() > 0.5 ? 1 : -1) * (0.25 + Math.random() * 0.65);
+            const compVRX = (Math.random() - 0.5) * 2.5;
+            const compVRY = (Math.random() - 0.5) * 2.5;
+
+            for (let m = 0; m < comp.length; m++) {
+              const idx = comp[m];
+              dropSet.add(idx);
+              const s = list[idx];
+              s.vx = compVX + (Math.random() - 0.5) * 0.2;
+              s.vy = compVY + (Math.random() - 0.5) * 0.15;
+              s.vz = compVZ + (Math.random() - 0.5) * 0.25;
+              s.vrx = compVRX + (Math.random() - 0.5) * 2.2;
+              s.vry = compVRY + (Math.random() - 0.5) * 2.2;
+              s.vrz = (Math.random() - 0.5) * 2.2;
+              detachShardToWorld(s, unit, pane, 'falling');
+              state.disconnectedDropped++;
+              anyDropped = true;
+            }
+          }
+
+          if (dropSet.size > 0) {
+            pane.attachedShards = list.filter(function (_, idx) { return !dropSet.has(idx); });
+            changed = true;
+            continue;
+          }
+
+          const hingeSet = new Set();
+          for (let i = 0; i < n; i++) {
+            const s = list[i];
+            if (isBezelAnchored(s, unit)) continue;
+            const nb = adj[i];
+            if (nb.length === 1) {
+              const ratio = nb[0].ov / Math.sqrt(Math.max(s.area, 1e-6));
+              if (ratio < 0.22) {
+                hingeSet.add(i);
+                s.status = 'hinging';
+                s.hingeTimer = 0.08 + Math.random() * 0.07;
+                s.hingeAxisX = 0.75;
+                s.hingeAxisY = (Math.random() - 0.5) * 0.5;
+                s.hingeSpeed = 3.5 + Math.random() * 2.0;
+                pane.hingingShards.push(s);
+              }
+            }
+          }
+
+          if (hingeSet.size > 0) {
+            pane.attachedShards = list.filter(function (_, idx) { return !hingeSet.has(idx); });
+            changed = true;
+          }
+        }
+        if (anyDropped) audio.playClink(0.42, false);
+      }
+
+      function addInternalStressCracks(unit, pane, lx, ly, radius, vRatio, rand) {
+        if (!pane || !pane.attachedShards.length) return;
+        const maxDist = Math.max(radius * 2.8, unit.unitSize * 0.36);
+        const halfT = PANE_THICKNESS * 0.5;
+        const countBase = Math.max(1, Math.floor((2 + 4 * state.chaos) * (0.65 + (1 - vRatio) * 0.7)));
+
+        for (let i = 0; i < pane.attachedShards.length; i++) {
+          const shard = pane.attachedShards[i];
+          if (!shard || shard.isIntact || !shard.group || shard.microCracks) continue;
+          if (shard.area < unit.MIN_SHARD_AREA * 4.0) continue;
+
+          const c = shard.centroid;
+          if (Math.hypot(c.x - lx, c.y - ly) > maxDist) continue;
+
+          const safePoly = insetPolygon(shard.logicalPoly, 0.88);
+          const pts = [];
+
+          for (let k = 0; k < countBase; k++) {
+            const ang = rand() * Math.PI * 2;
+            const span = (0.18 + rand() * 0.45) * Math.sqrt(shard.area);
+            const sx = c.x + (rand() - 0.5) * span * 0.6;
+            const sy = c.y + (rand() - 0.5) * span * 0.6;
+            const ex = sx + Math.cos(ang) * span;
+            const ey = sy + Math.sin(ang) * span;
+            const seg = clipSegmentToConvexPoly(sx, sy, ex, ey, safePoly);
+            if (seg) {
+              pts.push(seg.x1 - c.x, seg.y1 - c.y, halfT + 0.0014);
+              pts.push(seg.x2 - c.x, seg.y2 - c.y, halfT + 0.0014);
+            }
+          }
+
+          if (pts.length >= 6) {
+            const g = new THREE.BufferGeometry();
+            g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+            const ls = new THREE.LineSegments(g, pane.shardMats.lineMat);
+            shard.group.add(ls);
+            shard.microCracks = ls;
+          }
+        }
+      }
+
+      /* =========================================================================
+       * 12. ORGANIC SPIDERWEB & VORONOI FRACTURING
+       * ========================================================================= */
+      function generateSpiderweb(unit, poly, lx, ly, radius, isTempered, vRatio, rand) {
+        const chaos = state.chaos;
+        const r = rand || Math.random;
+
+        if (isTempered) {
+          const numSeeds = Math.min(22, 12 + Math.floor(chaos * 10));
+          const seeds = [];
+          const aabb = polygonAABB(poly);
+          const maxR = Math.hypot(Math.max(0.1, aabb.maxX - aabb.minX), Math.max(0.1, aabb.maxY - aabb.minY)) * 0.55;
+
+          for (let i = 0; i < numSeeds; i++) {
+            const ang = (i / numSeeds) * Math.PI * 2 + (r() - 0.5) * 1.15 * chaos;
+            const dist = Math.pow(r(), 1.35 + chaos * 0.45) * maxR;
+            seeds.push({ x: lx + Math.cos(ang) * dist, y: ly + Math.sin(ang) * dist, d: dist });
+          }
+
+          const out = [];
+          for (let i = 0; i < seeds.length; i++) {
+            let cell = poly;
+            const si = seeds[i];
+            for (let j = 0; j < seeds.length; j++) {
+              if (i === j || cell.length < 3) continue;
+              const sj = seeds[j];
+              const mx = (si.x + sj.x) * 0.5, my = (si.y + sj.y) * 0.5;
+              const nx = si.x - sj.x, ny = si.y - sj.y;
+              const nl = Math.hypot(nx, ny);
+              if (nl < 1e-5) continue;
+              cell = clipConvexByHalfPlane(cell, mx, my, nx / nl, ny / nl);
+            }
+            if (cell.length >= 3 && polygonArea(cell) > unit.MIN_SHARD_AREA) {
+              const band = si.d < radius * 1.35 ? 0 : (si.d < radius * 2.8 ? 1 : 2);
+              out.push({ poly: cell, band: band });
+            }
+          }
+          if (out.length >= 3) return out;
+        }
+
+        let spokeCount;
+        if (vRatio > 0.72) spokeCount = 6 + Math.floor(r() * 4);
+        else if (vRatio >= 0.36) spokeCount = 7 + Math.floor(r() * 5);
+        else spokeCount = 5 + Math.floor(r() * 4);
+
+        const weights = [];
+        let totalW = 0;
+        for (let i = 0; i < spokeCount; i++) {
+          const w = chaos > 0.05 ? Math.pow(0.18 + r(), 1.0 + chaos * 2.2) : 1.0;
+          weights.push(w);
+          totalW += w;
+        }
+        const angles = [];
+        let acc = r() * Math.PI * 2;
+        for (let i = 0; i < spokeCount; i++) {
+          angles.push(acc);
+          acc += (weights[i] / totalW) * Math.PI * 2;
+        }
+        angles.sort(function (a, b) { return a - b; });
+
+        const result = [];
+        for (let i = 0; i < spokeCount; i++) {
+          const a0 = angles[i], a1 = angles[(i + 1) % spokeCount];
+          let wedge = clipConvexByHalfPlane(poly, lx, ly, -Math.sin(a0), Math.cos(a0));
+          if (wedge.length < 3) continue;
+          wedge = clipConvexByHalfPlane(wedge, lx, ly, Math.sin(a1), -Math.cos(a1));
+          if (wedge.length < 3) continue;
+
+          let span = a1 - a0;
+          if (span <= 0) span += Math.PI * 2;
+          const midA = a0 + span * 0.5;
+          const kink = (r() - 0.5) * 0.62 * chaos;
+          const bx = Math.cos(midA + kink), by = Math.sin(midA + kink);
+
+          const baseInner = vRatio > 0.72 ? radius * 1.05 : radius * 1.3;
+          const rInner = Math.max(baseInner * (0.72 + r() * 0.65 * chaos), unit.unitSize * 0.08);
+          const rMid = Math.max(rInner + unit.unitSize * (0.16 + r() * 0.32 * (0.4 + chaos)), unit.unitSize * 0.25);
+          const skipOuter = r() < (0.18 + 0.36 * chaos);
+
+          const sp1 = splitPolygonByLine(wedge, lx + bx * rInner, ly + by * rInner, -bx, -by);
+          if (sp1.pos.length >= 3) result.push({ poly: sp1.pos, band: 0 });
+          if (sp1.neg.length >= 3) {
+            if (skipOuter) {
+              result.push({ poly: sp1.neg, band: 2 });
+            } else {
+              const kink2 = (r() - 0.5) * 0.7 * chaos;
+              const b2x = Math.cos(midA + kink2), b2y = Math.sin(midA + kink2);
+              const sp2 = splitPolygonByLine(sp1.neg, lx + b2x * rMid, ly + b2y * rMid, -b2x, -b2y);
+              if (sp2.pos.length >= 3) result.push({ poly: sp2.pos, band: 1 });
+              if (sp2.neg.length >= 3) result.push({ poly: sp2.neg, band: 2 });
+            }
+          }
+        }
+        return result;
+      }
+
+      /* =========================================================================
+       * 13. SCENE BUILDERS: 4-WINDOW HOUSE & GLASS STACK (METRIC 1:1)
+       * ========================================================================= */
+      function getUnitPaneZ(layerIdx, layerCount, isHouse) {
+        if (isHouse) {
+          if (layerCount <= 1) return HOUSE_Z - 0.04;
+          const step = Math.min(0.08, 0.36 / (layerCount - 1));
+          return HOUSE_Z - 0.04 - layerIdx * step;
+        }
+        if (layerCount <= 1) return STACK_Z;
+        const step = Math.min(0.32, 1.35 / (layerCount - 1));
+        return STACK_Z + ((layerCount - 1) * 0.5 - layerIdx) * step;
+      }
+
+      function createWindowUnit(id, label, cx, cy, halfW, halfH, layerCount, isHouse) {
+        const unitSize = Math.min(halfW * 2, halfH * 2);
+        const unit = {
+          id: id,
+          label: label,
+          cx: cx,
+          cy: cy,
+          halfW: halfW,
+          halfH: halfH,
+          fullArea: halfW * halfH * 4,
+          unitSize: unitSize,
+          DIST_TOL: unitSize * 0.008,
+          MIN_EDGE_OVERLAP: unitSize * 0.022,
+          MIN_BEZEL_CONTACT: unitSize * 0.036,
+          MIN_SHARD_AREA: unitSize * unitSize * 0.0014,
+          panes: []
+        };
+
+        const fullPoly = ensureCCW([
+          { x: -halfW, y: -halfH }, { x: halfW, y: -halfH },
+          { x: halfW, y: halfH },   { x: -halfW, y: halfH }
+        ]);
+
+        for (let i = 0; i < layerCount; i++) {
+          const pz = getUnitPaneZ(i, layerCount, isHouse);
+          const pGroup = new THREE.Group();
+          pGroup.position.set(cx, cy, pz);
+          worldGroup.add(pGroup);
+
+          const pane = {
+            index: i,
+            z: pz,
+            seed: ((id + 1) * 104729 + (i + 1) * 7919 + Math.floor(Math.random() * 50000)) >>> 0,
+            glassKind: state.glassType,
+            state: 'intact',
+            group: pGroup,
+            attachedShards: [],
+            hingingShards: [],
+            intactMats: getLayerMaterials(i, true),
+            shardMats: getLayerMaterials(i, false)
+          };
+          const s = makeShardObject(unit, pane, fullPoly, true, 0);
+          if (s) pane.attachedShards.push(s);
+          unit.panes.push(pane);
+        }
+        return unit;
+      }
+
+      function sweepFloorDebris() {
+        while (settledShards.length > 0) disposeShardVisuals(settledShards.pop());
+        while (detachedShards.length > 0) disposeShardVisuals(detachedShards.pop());
+        clearProjectiles();
+        resetFloorHeightMap();
+        updateCounters();
+      }
+
+      function clearScene() {
+        sweepFloorDebris();
+        secondaryQueue.length = 0;
+        sillColliders.length = 0;
+
+        windowUnits.forEach(function (unit) {
+          unit.panes.forEach(function (pane) {
+            pane.attachedShards.forEach(function (s) { disposeShardVisuals(s, pane); });
+            pane.hingingShards.forEach(function (s) { disposeShardVisuals(s, pane); });
+            pane.attachedShards = [];
+            pane.hingingShards = [];
+            if (pane.group && worldGroup) worldGroup.remove(pane.group);
+            if (pane.intactMats) {
+              pane.intactMats.faceMat.dispose();
+              pane.intactMats.edgeMat.dispose();
+              pane.intactMats.lineMat.dispose();
+            }
+            if (pane.shardMats) {
+              pane.shardMats.faceMat.dispose();
+              pane.shardMats.edgeMat.dispose();
+              pane.shardMats.lineMat.dispose();
+            }
+          });
+        });
+        windowUnits = [];
+
+        [houseGroup, stackGroup].forEach(function (grp) {
+          if (!grp) return;
+          while (grp.children.length > 0) {
+            const ch = grp.children.pop();
+            if (ch.geometry) ch.geometry.dispose();
+            if (ch.material && ch.material._disposable) ch.material.dispose();
+          }
+        });
+      }
+
+      function buildScene() {
+        if (!worldGroup) return;
+        clearScene();
+        state.disconnectedDropped = 0;
+        state.secondaryCrackCount = 0;
+        state.shardBounceCount = 0;
+        state.brickBounceCount = 0;
+
+        const isHouse = state.sceneMode === 'house';
+        const winGridEl = document.getElementById('win-grid');
+        const badgeTitleEl = document.getElementById('badge-title');
+        if (winGridEl) winGridEl.style.display = isHouse ? 'grid' : 'none';
+        if (badgeTitleEl) badgeTitleEl.textContent = isHouse ? 'SHATTER HOUSE XR' : 'GLASS STACK XR';
+
+        if (isHouse) {
+          if (!houseFacadeTex) houseFacadeTex = generateHouseFacadeTexture();
+          const facadeGeo = new THREE.PlaneGeometry(HOUSE_W, HOUSE_H);
+          const facadeMat = new THREE.MeshStandardMaterial({
+            map: houseFacadeTex,
+            transparent: true,
+            alphaTest: 0.12,
+            roughness: 0.82,
+            metalness: 0.04,
+            side: THREE.DoubleSide
+          });
+          facadeMat._disposable = true;
+          const facadeMesh = new THREE.Mesh(facadeGeo, facadeMat);
+          facadeMesh.position.set(0, HOUSE_Y, HOUSE_Z);
+          facadeMesh.castShadow = true;
+          houseGroup.add(facadeMesh);
+
+          // Side brick depth walls for 3D architectural presence
+          const sideWallMat = new THREE.MeshStandardMaterial({ color: 0x5c261d, roughness: 0.88, metalness: 0.05 });
+          sideWallMat._disposable = true;
+          const sideDepth = 0.82;
+          const sideH = HOUSE_H * 0.74;
+          const sideGeo = new THREE.BoxGeometry(0.06, sideH, sideDepth);
+          const leftWall = new THREE.Mesh(sideGeo, sideWallMat);
+          leftWall.position.set(-HOUSE_W * 0.405, sideH * 0.5, HOUSE_Z - sideDepth * 0.5);
+          const rightWall = new THREE.Mesh(sideGeo, sideWallMat);
+          rightWall.position.set(HOUSE_W * 0.405, sideH * 0.5, HOUSE_Z - sideDepth * 0.5);
+          houseGroup.add(leftWall, rightWall);
+
+          const backGlassZ = getUnitPaneZ(state.layers - 1, state.layers, true);
+          const interiorZ = Math.min(HOUSE_Z - 0.48, backGlassZ - 0.18);
+
+          HOUSE_WINDOWS.forEach(function (wSpec) {
+            const box = housePixelToWorld(wSpec.px, wSpec.py, wSpec.pw, wSpec.ph);
+            const unit = createWindowUnit(wSpec.id, wSpec.label, box.cx, box.cy, box.halfW, box.halfH, state.layers, true);
+            windowUnits.push(unit);
+
+            // 3D Timber Frame Mullions
+            const ft = 0.032, fd = 0.09;
+            const topBar = new THREE.Mesh(new THREE.BoxGeometry(box.halfW * 2 + ft * 2, ft, fd), timberFrameMat);
+            topBar.position.set(box.cx, box.cy + box.halfH + ft * 0.5, HOUSE_Z - 0.01);
+            const botBar = new THREE.Mesh(new THREE.BoxGeometry(box.halfW * 2 + ft * 2, ft, fd), timberFrameMat);
+            botBar.position.set(box.cx, box.cy - box.halfH - ft * 0.5, HOUSE_Z - 0.01);
+            const leftBar = new THREE.Mesh(new THREE.BoxGeometry(ft, box.halfH * 2, fd), timberFrameMat);
+            leftBar.position.set(box.cx - box.halfW - ft * 0.5, box.cy, HOUSE_Z - 0.01);
+            const rightBar = new THREE.Mesh(new THREE.BoxGeometry(ft, box.halfH * 2, fd), timberFrameMat);
+            rightBar.position.set(box.cx + box.halfW + ft * 0.5, box.cy, HOUSE_Z - 0.01);
+            houseGroup.add(topBar, botBar, leftBar, rightBar);
+
+            // Stone Lintel
+            const lintel = new THREE.Mesh(new THREE.BoxGeometry(box.halfW * 2 + 0.14, 0.07, 0.1), stoneSillMat);
+            lintel.position.set(box.cx, box.cy + box.halfH + 0.068, HOUSE_Z + 0.02);
+            houseGroup.add(lintel);
+
+            // Protruding 3D Stone Windowsill Ledge (physical bounce collider!)
+            const sillW = box.halfW * 2 + 0.12;
+            const sillH = 0.055;
+            const sillD = 0.16;
+            const sillY = box.cy - box.halfH - 0.055;
+            const sillZ = HOUSE_Z + 0.04;
+            const sill = new THREE.Mesh(new THREE.BoxGeometry(sillW, sillH, sillD), stoneSillMat);
+            sill.position.set(box.cx, sillY, sillZ);
+            houseGroup.add(sill);
+
+            sillColliders.push({
+              minX: box.cx - sillW * 0.5,
+              maxX: box.cx + sillW * 0.5,
+              topY: sillY + sillH * 0.5,
+              botY: sillY - sillH * 0.5,
+              minZ: sillZ - sillD * 0.5,
+              maxZ: sillZ + sillD * 0.5
+            });
+
+            // Recessed 3D Cozy Interior Room
+            if (!interiorTextures[wSpec.id]) interiorTextures[wSpec.id] = generateInteriorTexture(wSpec.id);
+            const intMat = new THREE.MeshBasicMaterial({ map: interiorTextures[wSpec.id] });
+            intMat._disposable = true;
+            const intPlane = new THREE.Mesh(new THREE.PlaneGeometry(box.halfW * 2 + 0.08, box.halfH * 2 + 0.08), intMat);
+            intPlane.position.set(box.cx, box.cy, interiorZ);
+            houseGroup.add(intPlane);
+          });
+
+          state.lastShotStatus = 'Ready • 4 windows (' + state.layers + 'L)';
+        } else {
+          // Glass Stack Mode (1.8m x 1.4m centered at y=1.45, z=-2.1)
+          const halfW = STACK_W * 0.5, halfH = STACK_H * 0.5;
+          const unit = createWindowUnit(0, 'Stack', 0, STACK_Y, halfW, halfH, state.layers, false);
+          windowUnits.push(unit);
+
+          const bt = 0.032, railDepth = 0.05;
+          const hGeo = new THREE.BoxGeometry(STACK_W + bt * 2, bt, railDepth);
+          const vGeo = new THREE.BoxGeometry(bt, STACK_H, railDepth);
+
+          for (let i = 0; i < state.layers; i++) {
+            const z = getUnitPaneZ(i, state.layers, false);
+            const top = new THREE.Mesh(hGeo, aluFrameMat); top.position.set(0, STACK_Y + halfH + bt * 0.5, z);
+            const bot = new THREE.Mesh(hGeo, aluFrameMat); bot.position.set(0, STACK_Y - halfH - bt * 0.5, z);
+            const left = new THREE.Mesh(vGeo, aluFrameMat); left.position.set(-halfW - bt * 0.5, STACK_Y, z);
+            const right = new THREE.Mesh(vGeo, aluFrameMat); right.position.set(halfW + bt * 0.5, STACK_Y, z);
+            stackGroup.add(top, bot, left, right);
+          }
+
+          if (state.layers >= 2) {
+            const fz = getUnitPaneZ(0, state.layers, false);
+            const bz = getUnitPaneZ(state.layers - 1, state.layers, false);
+            const td = Math.abs(fz - bz);
+            const strutGeo = new THREE.CylinderGeometry(0.012, 0.012, td, 8);
+            strutGeo.rotateX(Math.PI / 2);
+            const midZ = (fz + bz) * 0.5;
+            [
+              [-halfW - bt * 0.5, STACK_Y - halfH - bt * 0.5],
+              [halfW + bt * 0.5, STACK_Y - halfH - bt * 0.5],
+              [halfW + bt * 0.5, STACK_Y + halfH + bt * 0.5],
+              [-halfW - bt * 0.5, STACK_Y + halfH + bt * 0.5]
+            ].forEach(function (pt) {
+              const strut = new THREE.Mesh(strutGeo, spacerMat);
+              strut.position.set(pt[0], pt[1], midZ);
+              stackGroup.add(strut);
+            });
+          }
+
+          state.lastShotStatus = 'Ready • ' + state.layers + ' glass pane' + (state.layers > 1 ? 's' : '');
+        }
+
+        updateCameraTargets();
+        updateWindowIntegrityUI();
+        updateCounters();
+        renderXRPanel();
+      }
+
+      /* =========================================================================
+       * 14. DIEGETIC 3D XR CONTROL PANEL (768x960 Canvas Texture)
+       * ========================================================================= */
+      function buildXRPanel() {
+        xrPanelCanvas = document.createElement('canvas');
+        xrPanelCanvas.width = 768;
+        xrPanelCanvas.height = 960;
+        xrPanelCtx = xrPanelCanvas.getContext('2d');
+
+        xrPanelTex = new THREE.CanvasTexture(xrPanelCanvas);
+        xrPanelTex.minFilter = THREE.LinearFilter;
+        xrPanelTex.magFilter = THREE.LinearFilter;
+
+        const panelGeo = new THREE.PlaneGeometry(0.76, 0.95);
+        const panelMat = new THREE.MeshBasicMaterial({ map: xrPanelTex, transparent: true, side: THREE.DoubleSide });
+        xrPanelMesh = new THREE.Mesh(panelGeo, panelMat);
+        xrPanelMesh.name = 'xrControlPanel';
+
+        xrPanelGroup.add(xrPanelMesh);
+        xrPanelGroup.position.set(-1.18, 1.38, -1.55);
+        xrPanelGroup.rotation.y = 34 * Math.PI / 180;
+        xrPanelGroup.visible = false; // Shown automatically when entering XR
+
+        // Define hit-tested button layout in canvas pixel coords (768x960)
+        xrPanelButtons = [
+          { id: 'env',       x: 40,  y: 120, w: 688, h: 78 },
+          { id: 'scene',     x: 40,  y: 214, w: 688, h: 74 },
+          { id: 'gtype',     x: 40,  y: 304, w: 688, h: 74 },
+          { id: 'layersDec', x: 40,  y: 394, w: 180, h: 74 },
+          { id: 'layersInc', x: 548, y: 394, w: 180, h: 74 },
+          { id: 'powerDec',  x: 40,  y: 484, w: 180, h: 74 },
+          { id: 'powerInc',  x: 548, y: 484, w: 180, h: 74 },
+          { id: 'sizeDec',   x: 40,  y: 574, w: 180, h: 74 },
+          { id: 'sizeInc',   x: 548, y: 574, w: 180, h: 74 },
+          { id: 'secondary', x: 40,  y: 664, w: 688, h: 74 },
+          { id: 'reset',     x: 40,  y: 754, w: 334, h: 74 },
+          { id: 'sweep',     x: 394, y: 754, w: 334, h: 74 },
+          { id: 'exitXR',    x: 40,  y: 848, w: 688, h: 76 }
+        ];
+
+        renderXRPanel();
+      }
+
+      function renderXRPanel() {
+        if (!xrPanelCtx || !xrPanelTex) return;
+        const ctx = xrPanelCtx;
+        const W = 768, H = 960;
+
+        ctx.clearRect(0, 0, W, H);
+
+        // Frosted dark glass panel background
+        ctx.fillStyle = 'rgba(10, 16, 28, 0.90)';
+        ctx.beginPath();
+        if (ctx.roundRect) ctx.roundRect(8, 8, W - 16, H - 16, 36);
+        else ctx.rect(8, 8, W - 16, H - 16);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(125, 211, 252, 0.45)';
+        ctx.lineWidth = 4;
+        ctx.stroke();
+
+        // Header
+        ctx.fillStyle = '#f8fafc';
+        ctx.font = '700 34px Inter, sans-serif';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('SHATTER XR', 44, 58);
+
+        ctx.fillStyle = state.envMode === 'mr' ? '#6ee7b7' : '#7dd3fc';
+        ctx.font = '600 22px Inter, sans-serif';
+        ctx.textAlign = 'right';
+        ctx.fillText(xrSessionMode === 'immersive-ar' ? 'PASSTHROUGH MR' : (xrSessionMode === 'immersive-vr' ? 'FULL VR' : 'XR PANEL'), W - 44, 58);
+
+        const drawBtn = function (b, label, accent) {
+          const hovered = (xrHoveredButtonId === b.id);
+          ctx.fillStyle = hovered ? 'rgba(56, 189, 248, 0.45)' : (accent || 'rgba(30, 41, 59, 0.92)');
+          ctx.beginPath();
+          if (ctx.roundRect) ctx.roundRect(b.x, b.y, b.w, b.h, 18);
+          else ctx.rect(b.x, b.y, b.w, b.h);
+          ctx.fill();
+          ctx.strokeStyle = hovered ? '#7dd3fc' : 'rgba(255, 255, 255, 0.22)';
+          ctx.lineWidth = hovered ? 4 : 2;
+          ctx.stroke();
+
+          ctx.fillStyle = '#f8fafc';
+          ctx.font = '600 26px Inter, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(label, b.x + b.w * 0.5, b.y + b.h * 0.5);
+        };
+
+        const drawMidLabel = function (y, h, text) {
+          ctx.fillStyle = '#e2e8f0';
+          ctx.font = '600 26px Inter, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(text, W * 0.5, y + h * 0.5);
+        };
+
+        const envLabel = xrSessionMode === 'immersive-vr'
+          ? 'Switch to Passthrough MR'
+          : (state.envMode === 'mr' ? 'Backdrop: Passthrough MR (Tap for VR)' : 'Backdrop: VR Courtyard (Tap for MR)');
+        drawBtn(xrPanelButtons[0], envLabel, state.envMode === 'mr' ? 'rgba(16, 185, 129, 0.34)' : 'rgba(56, 189, 248, 0.28)');
+
+        drawBtn(xrPanelButtons[1], 'Scene: ' + (state.sceneMode === 'house' ? '4-Window House' : 'Glass Stack'));
+        drawBtn(xrPanelButtons[2], 'Glass: ' + (state.glassType === 'plate' ? 'Plate' : 'Tempered'));
+
+        drawBtn(xrPanelButtons[3], '−');
+        drawMidLabel(394, 74, 'Layers: ' + state.layers);
+        drawBtn(xrPanelButtons[4], '+');
+
+        drawBtn(xrPanelButtons[5], '−');
+        drawMidLabel(484, 74, 'Power: ' + state.powerPct + '%');
+        drawBtn(xrPanelButtons[6], '+');
+
+        drawBtn(xrPanelButtons[7], '−');
+        drawMidLabel(574, 74, 'Size: ' + state.sizeNorm.toFixed(1) + '×');
+        drawBtn(xrPanelButtons[8], '+');
+
+        drawBtn(xrPanelButtons[9], 'Shard Damage: ' + (state.secondaryCracks ? 'ON' : 'OFF'));
+        drawBtn(xrPanelButtons[10], 'Reset Glass', 'rgba(56, 189, 248, 0.24)');
+        drawBtn(xrPanelButtons[11], 'Sweep Floor', 'rgba(56, 189, 248, 0.24)');
+        drawBtn(xrPanelButtons[12], 'Exit XR Session', 'rgba(220, 38, 38, 0.42)');
+
+        xrPanelTex.needsUpdate = true;
+      }
+
+      function handleXRPanelAction(btnId) {
+        audio.playClick();
+        if (btnId === 'env') {
+          if (xrSessionMode === 'immersive-vr') {
+            if (state.mrSupported && xrSession) {
+              pendingSwitchToMR = true;
+              xrSession.end();
+            } else {
+              showToast('Passthrough MR not supported on this device');
+            }
+          } else {
+            applyEnvironmentMode(state.envMode === 'mr' ? 'vr' : 'mr');
+          }
+        } else if (btnId === 'scene') {
+          state.sceneMode = state.sceneMode === 'house' ? 'stack' : 'house';
+          state.layers = state.sceneMode === 'house' ? 2 : 3;
+          syncAllSlidersToUI();
+          buildScene();
+        } else if (btnId === 'gtype') {
+          state.glassType = state.glassType === 'plate' ? 'tempered' : 'plate';
+          setActiveSeg('[data-gtype]', 'data-gtype', state.glassType);
+          buildScene();
+        } else if (btnId === 'layersDec') {
+          state.layers = Math.max(1, state.layers - 1);
+          syncAllSlidersToUI();
+          buildScene();
+        } else if (btnId === 'layersInc') {
+          state.layers = Math.min(7, state.layers + 1);
+          syncAllSlidersToUI();
+          buildScene();
+        } else if (btnId === 'powerDec') {
+          state.powerPct = Math.max(20, state.powerPct - 10);
+          syncAllSlidersToUI();
+        } else if (btnId === 'powerInc') {
+          state.powerPct = Math.min(100, state.powerPct + 10);
+          syncAllSlidersToUI();
+        } else if (btnId === 'sizeDec') {
+          state.sizeNorm = Math.max(0.5, Math.round((state.sizeNorm - 0.2) * 10) / 10);
+          syncAllSlidersToUI();
+        } else if (btnId === 'sizeInc') {
+          state.sizeNorm = Math.min(2.2, Math.round((state.sizeNorm + 0.2) * 10) / 10);
+          syncAllSlidersToUI();
+        } else if (btnId === 'secondary') {
+          state.secondaryCracks = !state.secondaryCracks;
+          if (!state.secondaryCracks) secondaryQueue.length = 0;
+          setActiveSeg('[data-secondary]', 'data-secondary', state.secondaryCracks ? 'on' : 'off');
+        } else if (btnId === 'reset') {
+          buildScene();
+        } else if (btnId === 'sweep') {
+          sweepFloorDebris();
+        } else if (btnId === 'exitXR') {
+          if (xrSession) xrSession.end();
+        }
+        renderXRPanel();
+      }
+
+      /* =========================================================================
+       * 15. WEBXR SESSION MANAGEMENT & QUEST 3 CONTROLLERS
+       * ========================================================================= */
+      function checkXRSupport() {
+        const btnVR = document.getElementById('btn-enter-vr');
+        const btnMR = document.getElementById('btn-enter-mr');
+
+        if (!navigator.xr) {
+          if (btnVR) btnVR.classList.add('is-disabled');
+          if (btnMR) btnMR.classList.add('is-disabled');
+          return;
+        }
+
+        navigator.xr.isSessionSupported('immersive-vr').then(function (ok) {
+          state.vrSupported = !!ok;
+          if (btnVR) btnVR.classList.toggle('is-disabled', !ok);
+          updateDebugPill();
+        }).catch(function () {});
+
+        navigator.xr.isSessionSupported('immersive-ar').then(function (ok) {
+          state.mrSupported = !!ok;
+          if (btnMR) btnMR.classList.toggle('is-disabled', !ok);
+          updateDebugPill();
+        }).catch(function () {});
+      }
+
+      async function startXRSession(mode) {
+        audio.unlock();
+        if (!navigator.xr) {
+          showToast('WebXR requires Meta Quest Browser over HTTPS');
+          return;
+        }
+        try {
+          const supported = await navigator.xr.isSessionSupported(mode);
+          if (!supported) {
+            showToast((mode === 'immersive-ar' ? 'Passthrough MR' : 'Full VR') + ' is not supported on this device');
+            return;
+          }
+          if (xrSession) {
+            await xrSession.end();
+          }
+
+          const sessionInit = { optionalFeatures: ['local-floor', 'bounded-floor'] };
+          const session = await navigator.xr.requestSession(mode, sessionInit);
+          xrSession = session;
+          xrSessionMode = mode;
+          state.inXR = true;
+
+          session.addEventListener('end', function () {
+            xrSession = null;
+            xrSessionMode = null;
+            state.inXR = false;
+            if (xrPanelGroup) xrPanelGroup.visible = false;
+            updateCameraTargets();
+            updateDebugPill();
+            if (pendingSwitchToMR) {
+              pendingSwitchToMR = false;
+              setTimeout(function () { startXRSession('immersive-ar'); }, 220);
+            }
+          });
+
+          if (typeof renderer.xr.setFoveation === 'function') {
+            try { renderer.xr.setFoveation(1.0); } catch (e) {}
+          }
+          await renderer.xr.setSession(session);
+
+          // Set environment automatically to match launched mode
+          applyEnvironmentMode(mode === 'immersive-ar' ? 'mr' : 'vr');
+          if (xrPanelGroup) xrPanelGroup.visible = state.xrPanelVisible;
+          renderXRPanel();
+          updateDebugPill();
+        } catch (err) {
+          showError('WebXR Error: ' + (err && err.message ? err.message : String(err)));
+        }
+      }
+
+      function pulseHaptics(inputSource, strength, durationMs) {
+        try {
+          if (!inputSource || !inputSource.gamepad) return;
+          const gp = inputSource.gamepad;
+          if (gp.hapticActuators && gp.hapticActuators.length > 0 && typeof gp.hapticActuators[0].pulse === 'function') {
+            gp.hapticActuators[0].pulse(Math.min(1, Math.max(0.05, strength)), durationMs);
+          }
+        } catch (e) {}
+      }
+
+      function setupXRControllers() {
+        const tempMatrix = new THREE.Matrix4();
+
+        for (let i = 0; i < 2; i++) {
+          const ctrl = renderer.xr.getController(i);
+          ctrl.userData = {
+            index: i,
+            inputSource: null,
+            prevBtnA: false,
+            prevBtnB: false,
+            hoveredBtnId: null
+          };
+
+          // Sleek glowing laser pointer ray
+          const lineGeo = new THREE.BufferGeometry().setFromPoints([
+            new THREE.Vector3(0, 0, 0),
+            new THREE.Vector3(0, 0, -4.5)
+          ]);
+          const lineMat = new THREE.LineBasicMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.78 });
+          const laser = new THREE.Line(lineGeo, lineMat);
+          ctrl.add(laser);
+
+          // Impact aim dot at laser tip
+          const dotGeo = new THREE.SphereGeometry(0.014, 10, 8);
+          const dotMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
+          const aimDot = new THREE.Mesh(dotGeo, dotMat);
+          aimDot.visible = false;
+          ctrl.add(aimDot);
+
+          ctrl.userData.laser = laser;
+          ctrl.userData.aimDot = aimDot;
+
+          ctrl.addEventListener('connected', function (ev) {
+            ctrl.userData.inputSource = ev.data;
+          });
+          ctrl.addEventListener('disconnected', function () {
+            ctrl.userData.inputSource = null;
+          });
+
+          // Trigger pull: click 3D XR Control Panel if hovered, else fire chrome sphere!
+          ctrl.addEventListener('selectstart', function () {
+            audio.unlock();
+            if (ctrl.userData.hoveredBtnId && xrPanelGroup && xrPanelGroup.visible) {
+              handleXRPanelAction(ctrl.userData.hoveredBtnId);
+              pulseHaptics(ctrl.userData.inputSource, 0.25, 25);
+              return;
+            }
+            const origin = new THREE.Vector3();
+            const dir = new THREE.Vector3(0, 0, -1);
+            ctrl.getWorldPosition(origin);
+            tempMatrix.identity().extractRotation(ctrl.matrixWorld);
+            dir.applyMatrix4(tempMatrix).normalize();
+
+            fireProjectileFromRay(origin, dir);
+            const pNorm = (state.powerPct - 20) / 80;
+            pulseHaptics(ctrl.userData.inputSource, 0.35 + pNorm * 0.65, 55);
+          });
+
+          // Grip / Squeeze toggles the 3D Control Panel visibility
+          ctrl.addEventListener('squeezestart', function () {
+            state.xrPanelVisible = !state.xrPanelVisible;
+            if (xrPanelGroup) xrPanelGroup.visible = state.xrPanelVisible;
+            audio.playClick();
+            pulseHaptics(ctrl.userData.inputSource, 0.2, 20);
+          });
+
+          scene.add(ctrl);
+          controllers.push(ctrl);
+        }
+      }
+
+      function updateXRControllers(dt) {
+        if (!state.inXR || controllers.length === 0) return;
+
+        const tempMatrix = new THREE.Matrix4();
+        let anyHoveredId = null;
+
+        for (let i = 0; i < controllers.length; i++) {
+          const ctrl = controllers[i];
+          const ud = ctrl.userData;
+          ud.hoveredBtnId = null;
+
+          // 1. Poll gamepad thumbsticks & A/B/X/Y buttons
+          if (ud.inputSource && ud.inputSource.gamepad) {
+            const gp = ud.inputSource.gamepad;
+            if (gp.axes && gp.axes.length >= 4) {
+              const axX = gp.axes[2] || 0;
+              const axY = gp.axes[3] || 0;
+              if (Math.abs(axY) > 0.25) {
+                state.powerPct = Math.max(20, Math.min(100, Math.round(state.powerPct - axY * 45 * dt)));
+                syncAllSlidersToUI();
+                renderXRPanel();
+              }
+              if (Math.abs(axX) > 0.25) {
+                state.sizeNorm = Math.max(0.5, Math.min(2.2, Math.round((state.sizeNorm + axX * 1.1 * dt) * 10) / 10));
+                syncAllSlidersToUI();
+                renderXRPanel();
+              }
+            }
+            const btnA = !!(gp.buttons && gp.buttons[4] && gp.buttons[4].pressed);
+            const btnB = !!(gp.buttons && gp.buttons[5] && gp.buttons[5].pressed);
+            if (btnA && !ud.prevBtnA) {
+              buildScene();
+              audio.playClick();
+              pulseHaptics(ud.inputSource, 0.3, 30);
+            }
+            if (btnB && !ud.prevBtnB) {
+              state.sceneMode = state.sceneMode === 'house' ? 'stack' : 'house';
+              state.layers = state.sceneMode === 'house' ? 2 : 3;
+              syncAllSlidersToUI();
+              buildScene();
+              audio.playClick();
+              pulseHaptics(ud.inputSource, 0.3, 30);
+            }
+            ud.prevBtnA = btnA;
+            ud.prevBtnB = btnB;
+          }
+
+          // 2. Raycast laser against 3D XR Control Panel
+          if (xrPanelGroup && xrPanelGroup.visible && xrPanelMesh) {
+            tempMatrix.identity().extractRotation(ctrl.matrixWorld);
+            raycaster.ray.origin.setFromMatrixPosition(ctrl.matrixWorld);
+            raycaster.ray.direction.set(0, 0, -1).applyMatrix4(tempMatrix);
+
+            const hits = raycaster.intersectObject(xrPanelMesh, false);
+            if (hits.length > 0 && hits[0].uv) {
+              const dist = hits[0].distance;
+              ud.aimDot.position.set(0, 0, -dist);
+              ud.aimDot.visible = true;
+
+              const px = hits[0].uv.x * 768;
+              const py = (1 - hits[0].uv.y) * 960;
+              for (let b = 0; b < xrPanelButtons.length; b++) {
+                const btn = xrPanelButtons[b];
+                if (px >= btn.x && px <= btn.x + btn.w && py >= btn.y && py <= btn.y + btn.h) {
+                  ud.hoveredBtnId = btn.id;
+                  anyHoveredId = btn.id;
+                  break;
+                }
+              }
+            } else {
+              ud.aimDot.visible = false;
+            }
+          } else {
+            ud.aimDot.visible = false;
+          }
+        }
+
+        if (anyHoveredId !== xrHoveredButtonId) {
+          xrHoveredButtonId = anyHoveredId;
+          renderXRPanel();
+        }
+      }
+
+      /* =========================================================================
+       * 16. SPLINTERS, RINGS & SECONDARY CHAIN-REACTION QUEUE
+       * ========================================================================= */
+      function spawnSplinters(wx, wy, wz, zDir, count, colorHex) {
+        if (!splinterMesh) return;
+        const col = new THREE.Color(colorHex || 0xe6faff);
+        for (let i = 0; i < count; i++) {
+          const idx = splinterCursor;
+          const p = splinters[idx];
+          splinterCursor = (splinterCursor + 1) % MAX_SPLINTERS;
+          const a = Math.random() * Math.PI * 2;
+          const sp = 0.5 + Math.random() * 2.2;
+          p.active = true;
+          p.x = wx + (Math.random() - 0.5) * 0.05;
+          p.y = wy + (Math.random() - 0.5) * 0.05;
+          p.z = wz;
+          p.vx = Math.cos(a) * sp;
+          p.vy = Math.sin(a) * sp + 0.35;
+          p.vz = zDir * (0.6 + Math.random() * 2.0);
+          p.rx = Math.random() * Math.PI;
+          p.ry = Math.random() * Math.PI;
+          p.vrx = (Math.random() - 0.5) * 16;
+          p.vry = (Math.random() - 0.5) * 16;
+          p.life = 0;
+          p.maxLife = 0.42 + Math.random() * 0.48;
+          p.scale = 0.5 + Math.random() * 0.85;
+          if (splinterMesh.setColorAt) {
+            splinterMesh.setColorAt(idx, col);
+            if (splinterMesh.instanceColor) splinterMesh.instanceColor.needsUpdate = true;
+          }
+        }
+      }
+
+      function spawnImpactRing(wx, wy, wz, colorHex, scaleMax) {
+        const mat = ringBaseMat.clone();
+        mat.color.setHex(colorHex || 0xe6fbff);
+        mat.opacity = 0.9;
+        const m = new THREE.Mesh(ringGeo, mat);
+        m.position.set(wx, wy, wz + 0.02);
+        worldGroup.add(m);
+        activeRings.push({ mesh: m, mat: mat, life: 0, maxLife: 0.22, scaleMax: scaleMax || 2.0 });
+      }
+
+      function queueSecondaryFracture(unit, targetPane, lx, ly, radius, vzDir, generation, impactEnergy) {
+        secondaryQueue.push({ unit, pane: targetPane, lx, ly, radius, vzDir, generation, impactEnergy });
+      }
+
+      function processSecondaryQueue() {
+        const count = Math.min(MAX_SECONDARY_PER_FRAME, secondaryQueue.length);
+        const touched = [];
+
+        for (let q = 0; q < count; q++) {
+          const ev = secondaryQueue.shift();
+          const unit = ev.unit, pane = ev.pane;
+          if (!unit || !pane || windowUnits.indexOf(unit) === -1) continue;
+
+          const hitShards = [];
+          for (let i = 0; i < pane.attachedShards.length; i++) {
+            const s = pane.attachedShards[i];
+            if (circleOverlapsPolygon(ev.lx, ev.ly, ev.radius, s.logicalPoly, s.aabb)) hitShards.push(s);
+          }
+          if (hitShards.length === 0) continue;
+
+          state.secondaryCrackCount++;
+          if (pane.state === 'intact') pane.state = 'cracked';
+          const vRatio = Math.min(0.68, 0.25 + ev.impactEnergy * 0.5);
+          const shotRand = mulberry32((pane.seed ^ Math.round(ev.lx * 811) ^ Math.round(ev.ly * 353) ^ (ev.generation * 97)) >>> 0);
+
+          pane.attachedShards = pane.attachedShards.filter(function (s) { return hitShards.indexOf(s) === -1; });
+          for (let h = 0; h < hitShards.length; h++) {
+            const target = hitShards[h];
+            if (pane.attachedShards.length >= MAX_SHARDS_PER_PANE) {
+              target.vx = (target.centroid.x - ev.lx) * 1.6;
+              target.vy = (target.centroid.y - ev.ly) * 1.1 - 0.3;
+              target.vz = ev.vzDir * (0.6 + shotRand() * 1.0);
+              target.vrx = (shotRand() - 0.5) * 7;
+              target.vry = (shotRand() - 0.5) * 7;
+              target.vrz = (shotRand() - 0.5) * 5;
+              detachShardToWorld(target, unit, pane, 'falling');
+              continue;
+            }
+            const poly = target.logicalPoly;
+            disposeShardVisuals(target, pane);
+
+            const pieces = generateSpiderweb(unit, poly, ev.lx, ev.ly, ev.radius * 0.85, pane.glassKind === 'tempered', vRatio, shotRand);
+            for (let k = 0; k < pieces.length; k++) {
+              const s = makeShardObject(unit, pane, pieces[k].poly, false, ev.generation);
+              if (!s) continue;
+              if (pieces[k].band === 0 || pane.attachedShards.length >= MAX_SHARDS_PER_PANE) {
+                const dx = s.centroid.x - ev.lx, dy = s.centroid.y - ev.ly;
+                const d = Math.hypot(dx, dy) || 0.08;
+                s.vx = (dx / d) * (0.45 + shotRand() * 1.0);
+                s.vy = (dy / d) * (0.35 + shotRand() * 0.7) - 0.25;
+                s.vz = ev.vzDir * (0.45 + shotRand() * 1.1);
+                s.vrx = (shotRand() - 0.5) * 7;
+                s.vry = (shotRand() - 0.5) * 7;
+                s.vrz = (shotRand() - 0.5) * 5;
+                detachShardToWorld(s, unit, pane, 'falling');
+              } else {
+                s.cracked = true;
+                pane.attachedShards.push(s);
+              }
+            }
+          }
+
+          addInternalStressCracks(unit, pane, ev.lx, ev.ly, ev.radius, vRatio, shotRand);
+          spawnSplinters(unit.cx + ev.lx, unit.cy + ev.ly, pane.z, Math.sign(ev.vzDir) || -1, 8, 0xe6faff);
+          spawnImpactRing(unit.cx + ev.lx, unit.cy + ev.ly, pane.z, 0xbae6fd, 1.5);
+          audio.playBreach(pane.index, 0.45, (unit.cx + ev.lx) / 2.0, true);
+          touched.push({ unit, pane });
+        }
+
+        touched.forEach(function (t) { enforceStructuralConnectivity(t.unit, t.pane); });
+        if (touched.length > 0) {
+          updateWindowIntegrityUI();
+          updateCounters();
+        }
+      }
+
+      /* =========================================================================
+       * 17. PROJECTILE BALLISTICS (METRIC 1:1)
+       * ========================================================================= */
+      function getLauncherParams() {
+        const rNorm = state.sizeNorm;
+        const radius = 0.032 + (rNorm - 0.5) * 0.034; // 3.2cm – 9.0cm chrome sphere
+        const mass = Math.pow(rNorm, 2.6);
+        const pNorm = (state.powerPct - 20) / 80;
+        const speed = BASE_SPEED_MIN + pNorm * (BASE_SPEED_MAX - BASE_SPEED_MIN);
+        return { rNorm, radius, mass, speed, pNorm };
+      }
+
+      function disposeProjectile(proj) {
+        if (proj.mesh && projGroup) projGroup.remove(proj.mesh);
+        if (proj.trailLine) {
+          if (projGroup) projGroup.remove(proj.trailLine);
+          if (proj.trailLine.geometry) proj.trailLine.geometry.dispose();
+          if (proj.trailLine.material) proj.trailLine.material.dispose();
+        }
+      }
+
+      function clearProjectiles() {
+        while (projectiles.length > 0) disposeProjectile(projectiles.pop());
+      }
+
+      function fireProjectileFromRay(origin, dir) {
+        if (!projGroup) return;
+        if (projectiles.length >= MAX_PROJECTILES) disposeProjectile(projectiles.shift());
+
+        const params = getLauncherParams();
+        const vx = dir.x * params.speed;
+        const vy = dir.y * params.speed;
+        const vz = dir.z * params.speed;
+
+        const mesh = new THREE.Mesh(sphereGeo, ballMat);
+        mesh.scale.setScalar(params.radius);
+        mesh.position.copy(origin);
+        mesh.castShadow = true;
+        projGroup.add(mesh);
+
+        const maxTrailPts = 24;
+        const trailGeo = new THREE.BufferGeometry();
+        trailGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(maxTrailPts * 3), 3));
+        trailGeo.setDrawRange(0, 0);
+        const trailMat = new THREE.LineBasicMaterial({ color: 0xfef08a, transparent: true, opacity: 0.85 });
+        const trailLine = new THREE.Line(trailGeo, trailMat);
+        projGroup.add(trailLine);
+
+        projectiles.push({
+          mesh, trailLine, trailPts: [], maxTrailPts,
+          x: origin.x, y: origin.y, z: origin.z,
+          vx: vx, vy: vy, vz: vz,
+          radius: params.radius, rNorm: params.rNorm, mass: params.mass,
+          launchSpeed: params.speed,
+          initialKE: 0.5 * params.mass * params.speed * params.speed,
+          stopped: false, settled: false,
+          passedKeys: new Set(), hitWall: false, life: 0, maxLife: 16.0
+        });
+
+        audio.playLaunch(params.rNorm, params.pNorm);
+        state.lastShotStatus = 'Fired • ' + params.speed.toFixed(1) + ' m/s';
+        updateDebugPill();
+      }
+
+      function handlePaneCollision(proj, unit, pane, lx, ly) {
+        const hitShards = [];
+        for (let i = 0; i < pane.attachedShards.length; i++) {
+          const s = pane.attachedShards[i];
+          if (circleOverlapsPolygon(lx, ly, proj.radius, s.logicalPoly, s.aabb)) hitShards.push(s);
+        }
+        if (hitShards.length === 0) return;
+
+        const speed = Math.hypot(proj.vx, proj.vy, proj.vz) || 0.001;
+        const cosTheta = Math.max(0.25, Math.min(1.0, Math.abs(proj.vz) / speed));
+        const anyCracked = hitShards.some(function (s) { return s.cracked; });
+        const damageFactor = anyCracked ? 0.55 : 1.0;
+
+        const baseTypeCost = pane.glassKind === 'tempered' ? BASE_COST_TEMPERED : BASE_COST_PLATE;
+        const eBreak = baseTypeCost * ((0.55 + 0.45 * proj.rNorm) / cosTheta) * damageFactor;
+        const ke = 0.5 * proj.mass * speed * speed;
+
+        const vRatio = Math.max(0, Math.min(1, speed / (proj.launchSpeed || BASE_SPEED_MAX)));
+        const sigName = vRatio > 0.72 ? 'Pierce' : (vRatio >= 0.36 ? 'Blowout' : 'Starburst');
+        const shotRand = mulberry32((pane.seed ^ Math.round(lx * 997) ^ Math.round(ly * 389) ^ Math.floor(ke * 13)) >>> 0);
+        const wx = unit.cx + lx, wy = unit.cy + ly;
+        const normX = wx / 2.0;
+
+        if (ke >= eBreak) {
+          const newKE = Math.max(0.01, ke - eBreak);
+          const scale = Math.sqrt(newKE / ke);
+          proj.vx = proj.vx * scale + (Math.random() - 0.5) * 0.2;
+          proj.vy = proj.vy * scale + (Math.random() - 0.5) * 0.15;
+          proj.vz = proj.vz * scale;
+          pane.state = 'breached';
+
+          pane.attachedShards = pane.attachedShards.filter(function (s) { return hitShards.indexOf(s) === -1; });
+
+          for (let h = 0; h < hitShards.length; h++) {
+            const target = hitShards[h];
+            if (pane.attachedShards.length >= MAX_SHARDS_PER_PANE) {
+              target.vx = (target.centroid.x - lx) * 2.2 + (Math.random() - 0.5) * 0.6;
+              target.vy = (target.centroid.y - ly) * 1.4 - 0.3;
+              target.vz = proj.vz * (0.28 + Math.random() * 0.25);
+              target.vrx = (Math.random() - 0.5) * 8;
+              target.vry = (Math.random() - 0.5) * 8;
+              target.vrz = (Math.random() - 0.5) * 6;
+              detachShardToWorld(target, unit, pane, 'falling');
+              continue;
+            }
+            const poly = target.logicalPoly;
+            disposeShardVisuals(target, pane);
+
+            const pieces = generateSpiderweb(unit, poly, lx, ly, proj.radius, pane.glassKind === 'tempered', vRatio, shotRand);
+            for (let k = 0; k < pieces.length; k++) {
+              const s = makeShardObject(unit, pane, pieces[k].poly, false, 0);
+              if (!s) continue;
+              if (pieces[k].band === 0 || pane.attachedShards.length >= MAX_SHARDS_PER_PANE) {
+                const dx = s.centroid.x - lx, dy = s.centroid.y - ly;
+                const d = Math.hypot(dx, dy) || 0.06;
+                const spinScale = Math.max(0.4, Math.min(2.2, 0.32 / Math.sqrt(Math.max(s.area, 0.006))));
+                s.vx = (dx / d) * (0.6 + shotRand() * 1.2);
+                s.vy = (dy / d) * (0.45 + shotRand() * 0.85) - 0.2;
+                const spraySign = shotRand() < 0.34 ? 1 : -1;
+                s.vz = spraySign * Math.abs(proj.vz) * (0.22 + shotRand() * 0.32);
+                s.vrx = (shotRand() - 0.5) * 8 * spinScale;
+                s.vry = (shotRand() - 0.5) * 8 * spinScale;
+                s.vrz = (shotRand() - 0.5) * 5.5 * spinScale;
+                detachShardToWorld(s, unit, pane, 'falling');
+              } else {
+                pane.attachedShards.push(s);
+              }
+            }
+          }
+
+          addInternalStressCracks(unit, pane, lx, ly, proj.radius, vRatio, shotRand);
+          enforceStructuralConnectivity(unit, pane);
+          spawnSplinters(wx, wy, pane.z, -1, 14, 0xe6faff);
+          spawnImpactRing(wx, wy, pane.z, 0xd8f8ff, 2.1);
+          audio.playBreach(pane.index, Math.min(1, proj.rNorm * 0.55), normX, false);
+
+          const kePct = Math.round((newKE / proj.initialKE) * 100);
+          state.lastShotStatus = unit.label + ' • ' + sigName + ' • KE ' + kePct + '%';
+        } else {
+          proj.stopped = true;
+          if (pane.state === 'intact') pane.state = 'cracked';
+
+          pane.attachedShards = pane.attachedShards.filter(function (s) { return hitShards.indexOf(s) === -1; });
+          for (let h = 0; h < hitShards.length; h++) {
+            const target = hitShards[h];
+            if (pane.attachedShards.length >= MAX_SHARDS_PER_PANE) {
+              target.cracked = true;
+              if (target.crackLine) target.crackLine.visible = true;
+              pane.attachedShards.push(target);
+              continue;
+            }
+            const poly = target.logicalPoly;
+            disposeShardVisuals(target, pane);
+            const pieces = generateSpiderweb(unit, poly, lx, ly, proj.radius * 0.9, pane.glassKind === 'tempered', vRatio * 0.5, shotRand);
+            for (let k = 0; k < pieces.length; k++) {
+              const s = makeShardObject(unit, pane, pieces[k].poly, false, 0);
+              if (!s) continue;
+              s.cracked = true;
+              if (s.crackLine) s.crackLine.visible = true;
+              pane.attachedShards.push(s);
+            }
+          }
+
+          addInternalStressCracks(unit, pane, lx, ly, proj.radius * 0.95, 0.25, shotRand);
+          proj.vz = Math.abs(proj.vz) * 0.28;
+          proj.vx = proj.vx * 0.3 + (Math.random() - 0.5) * 0.35;
+          proj.vy = Math.max(-0.2, proj.vy * 0.25);
+
+          enforceStructuralConnectivity(unit, pane);
+          spawnSplinters(wx, wy, pane.z, 1, 8, 0xe6faff);
+          spawnImpactRing(wx, wy, pane.z, 0xfb923c, 1.8);
+          audio.playStopThud();
+          state.lastShotStatus = 'Stopped @ ' + unit.label + ' L' + (pane.index + 1);
+        }
+
+        updateWindowIntegrityUI();
+        updateCounters();
+      }
+
+      /* =========================================================================
+       * 18. 2D FALLBACK CAMERA & UI SYNC
+       * ========================================================================= */
+      function updateCameraTargets() {
+        if (!camPosTarget || !camLookTarget || state.inXR) return;
+        const isPortrait = state.aspect < 0.85;
+        const dScale = isPortrait ? Math.min(1.7, 0.92 / Math.max(0.45, state.aspect)) : 1.0;
+
+        if (state.sceneMode === 'house') {
+          if (state.viewMode === 'front') {
+            camPosTarget.set(0, 1.55, 1.05 * dScale);
+            camLookTarget.set(0, 1.32, HOUSE_Z);
+          } else if (state.viewMode === 'threeQuarter') {
+            camPosTarget.set(2.8 * dScale, 1.85, 0.5 * dScale);
+            camLookTarget.set(0, 1.25, HOUSE_Z);
+          } else {
+            camPosTarget.set(3.8 * dScale, 1.4, HOUSE_Z + 0.6);
+            camLookTarget.set(0, 1.25, HOUSE_Z);
+          }
+        } else {
+          if (state.viewMode === 'front') {
+            camPosTarget.set(0, 1.52, 0.35 * dScale);
+            camLookTarget.set(0, STACK_Y - 0.1, STACK_Z);
+          } else if (state.viewMode === 'threeQuarter') {
+            camPosTarget.set(2.1 * dScale, 1.75, 0.2 * dScale);
+            camLookTarget.set(0, STACK_Y - 0.15, STACK_Z);
+          } else {
+            camPosTarget.set(3.0 * dScale, 1.45, STACK_Z + 0.3);
+            camLookTarget.set(0, STACK_Y - 0.15, STACK_Z);
+          }
+        }
+      }
+
+      function updateWindowIntegrityUI() {
+        if (state.sceneMode !== 'house') return;
+        for (let i = 0; i < 4; i++) {
+          const dot = document.getElementById('wdot-' + i);
+          const unit = windowUnits[i];
+          if (!dot || !unit) continue;
+          let attachedArea = 0, anyCracked = false;
+          for (let p = 0; p < unit.panes.length; p++) {
+            const pane = unit.panes[p];
+            if (pane.state !== 'intact') anyCracked = true;
+            for (let k = 0; k < pane.attachedShards.length; k++) attachedArea += pane.attachedShards[k].area;
+          }
+          const ratio = attachedArea / (unit.fullArea * Math.max(1, unit.panes.length));
+          dot.classList.remove('cracked', 'smashed');
+          if (ratio < 0.72) dot.classList.add('smashed');
+          else if (anyCracked || ratio < 0.97) dot.classList.add('cracked');
+        }
+      }
+
+      function updateCounters() {
+        let att = 0;
+        for (let u = 0; u < windowUnits.length; u++) {
+          const panes = windowUnits[u].panes;
+          for (let i = 0; i < panes.length; i++) att += panes[i].attachedShards.length + panes[i].hingingShards.length;
+        }
+        const ca = document.getElementById('count-attached');
+        const cf = document.getElementById('count-falling');
+        const cs = document.getElementById('count-settled');
+        const bs = document.getElementById('bottom-status-text');
+        if (ca) ca.textContent = String(att);
+        if (cf) cf.textContent = String(detachedShards.length);
+        if (cs) cs.textContent = String(settledShards.length);
+        if (bs) bs.textContent = state.lastShotStatus;
+        updateDebugPill();
+      }
+
+      function updateDebugPill() {
+        if (!state.debugOn || !debugPill) return;
+        let att = 0, orphanLines = 0;
+        for (let u = 0; u < windowUnits.length; u++) {
+          const panes = windowUnits[u].panes;
+          for (let i = 0; i < panes.length; i++) {
+            att += panes[i].attachedShards.length + panes[i].hingingShards.length;
+            if (panes[i].group) {
+              panes[i].group.children.forEach(function (ch) {
+                if (ch.isLine || ch.isLineSegments || ch.isLineLoop) orphanLines++;
+              });
+            }
+          }
+        }
+        debugPill.innerHTML =
+          'FPS: ' + state.fps + ' | XR: ' + (state.inXR ? xrSessionMode : '2D') + ' (VR:' + (state.vrSupported ? 'Y' : 'N') + ' MR:' + (state.mrSupported ? 'Y' : 'N') + ')<br/>' +
+          'Att: ' + att + ' | Fall: ' + detachedShards.length + ' | Settle: ' + settledShards.length + '<br/>' +
+          'Orphan Pane Lines: ' + orphanLines + ' | Disc. Drop: ' + state.disconnectedDropped + '<br/>' +
+          'Secondary: ' + (state.secondaryCracks ? 'ON' : 'OFF') + ' (' + state.secondaryCrackCount + ') | Brick: ' + state.brickBounceCount;
+      }
+
+      function syncAllSlidersToUI() {
+        document.getElementById('slider-layers').value = String(state.layers);
+        document.getElementById('val-layers').textContent = String(state.layers);
+        document.getElementById('slider-power').value = String(state.powerPct);
+        document.getElementById('val-power').textContent = state.powerPct + '%';
+        document.getElementById('slider-size').value = String(state.sizeNorm);
+        document.getElementById('val-size').textContent = state.sizeNorm.toFixed(1) + '×';
+        setActiveSeg('[data-scene]', 'data-scene', state.sceneMode);
+      }
+
+      function setActiveSeg(selector, attr, val) {
+        document.querySelectorAll(selector).forEach(function (btn) {
+          btn.classList.toggle('active', btn.getAttribute(attr) === val);
+        });
+      }
+
+      function syncViewButtons() {
+        const labels = { front: 'Front', threeQuarter: '3/4', side: 'Side' };
+        const mob = document.getElementById('view-label-mobile');
+        if (mob) mob.textContent = labels[state.viewMode];
+        document.querySelectorAll('[data-view]').forEach(function (btn) {
+          btn.classList.toggle('active-view', btn.getAttribute('data-view') === state.viewMode);
+        });
+      }
+
+      function resize() {
+        if (!renderer || !camera || state.inXR) return;
+        const w = window.innerWidth || 390;
+        const h = window.innerHeight || 844;
+        state.viewW = w;
+        state.viewH = h;
+        state.aspect = w / h;
+        renderer.setSize(w, h, false);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        camera.aspect = state.aspect;
+        camera.updateProjectionMatrix();
+        updateCameraTargets();
+      }
+
+      function wireUI() {
+        errorBanner = document.getElementById('error-banner');
+        errorBannerText = document.getElementById('error-banner-text');
+        const closeBtn = document.getElementById('error-banner-close');
+        if (closeBtn) closeBtn.addEventListener('click', function () { errorBanner.classList.remove('is-visible'); });
+        debugPill = document.getElementById('debug-pill');
+        toastPill = document.getElementById('toast-pill');
+
+        document.getElementById('btn-enter-vr').addEventListener('click', function (e) {
+          e.stopPropagation();
+          startXRSession('immersive-vr');
+        });
+        document.getElementById('btn-enter-mr').addEventListener('click', function (e) {
+          e.stopPropagation();
+          startXRSession('immersive-ar');
+        });
+        document.getElementById('btn-env-toggle').addEventListener('click', function (e) {
+          e.stopPropagation();
+          applyEnvironmentMode(state.envMode === 'vr' ? 'mr' : 'vr');
+        });
+
+        document.querySelectorAll('[data-view]').forEach(function (btn) {
+          btn.addEventListener('click', function (e) {
+            e.stopPropagation();
+            state.viewMode = btn.getAttribute('data-view');
+            syncViewButtons();
+            updateCameraTargets();
+          });
+        });
+
+        const viewModes = ['front', 'threeQuarter', 'side'];
+        document.getElementById('btn-view-cycle').addEventListener('click', function (e) {
+          e.stopPropagation();
+          state.viewMode = viewModes[(viewModes.indexOf(state.viewMode) + 1) % viewModes.length];
+          syncViewButtons();
+          updateCameraTargets();
+        });
+
+        document.getElementById('btn-reset').addEventListener('click', function (e) {
+          e.stopPropagation();
+          buildScene();
+          audio.playClink(0.5, false);
+        });
+
+        document.getElementById('btn-sweep-floor').addEventListener('click', function (e) {
+          e.stopPropagation();
+          sweepFloorDebris();
+          audio.playClink(0.4, true);
+        });
+
+        const btnControls = document.getElementById('btn-controls');
+        const controlsDrawer = document.getElementById('controls-drawer');
+        btnControls.addEventListener('click', function (e) {
+          e.stopPropagation();
+          state.controlsOpen = !state.controlsOpen;
+          btnControls.setAttribute('aria-expanded', String(state.controlsOpen));
+          controlsDrawer.classList.toggle('is-open', state.controlsOpen);
+        });
+
+        const bottomBar = document.getElementById('bottom-bar');
+        const barChevron = document.getElementById('bar-chevron');
+        const barToggleLabel = document.getElementById('bar-toggle-label');
+        document.getElementById('btn-toggle-bar').addEventListener('click', function (e) {
+          e.stopPropagation();
+          state.barCollapsed = !state.barCollapsed;
+          bottomBar.classList.toggle('is-collapsed', state.barCollapsed);
+          barToggleLabel.textContent = state.barCollapsed ? 'Show' : 'Hide';
+          barChevron.style.transform = state.barCollapsed ? 'rotate(180deg)' : 'rotate(0deg)';
+        });
+
+        document.getElementById('slider-angle').addEventListener('input', function (e) {
+          state.angleDeg = Number(e.target.value);
+          document.getElementById('val-angle').textContent = state.angleDeg + '°';
+        });
+        document.getElementById('slider-size').addEventListener('input', function (e) {
+          state.sizeNorm = Number(e.target.value);
+          document.getElementById('val-size').textContent = state.sizeNorm.toFixed(1) + '×';
+          renderXRPanel();
+        });
+        document.getElementById('slider-power').addEventListener('input', function (e) {
+          state.powerPct = Number(e.target.value);
+          document.getElementById('val-power').textContent = state.powerPct + '%';
+          renderXRPanel();
+        });
+
+        document.querySelectorAll('[data-scene]').forEach(function (btn) {
+          btn.addEventListener('click', function (e) {
+            e.stopPropagation();
+            const nextScene = btn.getAttribute('data-scene');
+            if (nextScene === state.sceneMode) return;
+            state.sceneMode = nextScene;
+            state.layers = nextScene === 'house' ? 2 : 3;
+            syncAllSlidersToUI();
+            buildScene();
+          });
+        });
+
+        document.querySelectorAll('[data-env]').forEach(function (btn) {
+          btn.addEventListener('click', function (e) {
+            e.stopPropagation();
+            applyEnvironmentMode(btn.getAttribute('data-env'));
+          });
+        });
+
+        document.getElementById('slider-layers').addEventListener('input', function (e) {
+          state.layers = Number(e.target.value);
+          document.getElementById('val-layers').textContent = String(state.layers);
+          buildScene();
+        });
+
+        document.getElementById('slider-chaos').addEventListener('input', function (e) {
+          state.chaos = Number(e.target.value) / 100;
+          document.getElementById('val-chaos').textContent = Math.round(state.chaos * 100) + '%';
+        });
+
+        document.querySelectorAll('[data-gtype]').forEach(function (btn) {
+          btn.addEventListener('click', function (e) {
+            e.stopPropagation();
+            state.glassType = btn.getAttribute('data-gtype');
+            setActiveSeg('[data-gtype]', 'data-gtype', state.glassType);
+            buildScene();
+          });
+        });
+
+        document.querySelectorAll('[data-secondary]').forEach(function (btn) {
+          btn.addEventListener('click', function (e) {
+            e.stopPropagation();
+            const v = btn.getAttribute('data-secondary');
+            state.secondaryCracks = (v === 'on');
+            if (!state.secondaryCracks) secondaryQueue.length = 0;
+            setActiveSeg('[data-secondary]', 'data-secondary', v);
+            renderXRPanel();
+            updateDebugPill();
+          });
+        });
+
+        document.querySelectorAll('[data-sound]').forEach(function (btn) {
+          btn.addEventListener('click', function (e) {
+            e.stopPropagation();
+            const v = btn.getAttribute('data-sound');
+            state.soundOn = (v === 'on');
+            setActiveSeg('[data-sound]', 'data-sound', v);
+          });
+        });
+
+        document.querySelectorAll('[data-debug]').forEach(function (btn) {
+          btn.addEventListener('click', function (e) {
+            e.stopPropagation();
+            const v = btn.getAttribute('data-debug');
+            state.debugOn = (v === 'on');
+            setActiveSeg('[data-debug]', 'data-debug', v);
+            if (debugPill) debugPill.classList.toggle('is-visible', state.debugOn);
+            updateDebugPill();
+          });
+        });
+
+        // 2D Touch/Mouse Firing along camera ray + pitch angle offset
+        renderer.domElement.addEventListener('pointerdown', function (e) {
+          if (state.inXR) return;
+          if (e.target && e.target.closest && e.target.closest('.hud-interactive')) return;
+          if (e.pointerType === 'mouse' && e.button !== 0) return;
+          if (e.cancelable) e.preventDefault();
+          audio.unlock();
+
+          const rect = renderer.domElement.getBoundingClientRect();
+          const ndcX = ((e.clientX - rect.left) / (rect.width || 1)) * 2 - 1;
+          const ndcY = -((e.clientY - rect.top) / (rect.height || 1)) * 2 + 1;
+
+          raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), camera);
+          const origin = raycaster.ray.origin.clone().addScaledVector(raycaster.ray.direction, 0.25);
+          const dir = raycaster.ray.direction.clone();
+
+          // Apply subtle upward/downward pitch offset from Angle slider
+          const pitchRad = state.angleDeg * Math.PI / 180;
+          dir.y += Math.sin(pitchRad) * 0.42;
+          dir.normalize();
+
+          fireProjectileFromRay(origin, dir);
+        }, { passive: false });
+
+        window.addEventListener('resize', resize);
+        window.addEventListener('orientationchange', function () { setTimeout(resize, 120); });
+      }
+
+      /* =========================================================================
+       * 19. INITIALIZATION & ANIMATION LOOP (renderer.setAnimationLoop)
+       * ========================================================================= */
+      function init() {
+        const canvas = document.getElementById('gl-canvas');
+        renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        renderer.xr.enabled = true;
+        if (typeof renderer.xr.setReferenceSpaceType === 'function') {
+          renderer.xr.setReferenceSpaceType('local-floor');
+        }
+
+        scene = new THREE.Scene();
+        camera = new THREE.PerspectiveCamera(CAM_FOV, (window.innerWidth || 390) / (window.innerHeight || 844), 0.05, 80);
+        camera.position.set(0, 1.55, 1.05);
+
+        camPosTarget = new THREE.Vector3(0, 1.55, 1.05);
+        camLookTarget = new THREE.Vector3(0, 1.32, HOUSE_Z);
+        camLookCurrent = new THREE.Vector3(0, 1.32, HOUSE_Z);
+        raycaster = new THREE.Raycaster();
+        aimPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
+        planeHit = new THREE.Vector3();
+
+        // Explicit Group Hierarchy initialized before buildScene()
+        worldGroup = new THREE.Group();
+        envGroup = new THREE.Group();
+        floorGroup = new THREE.Group();
+        houseGroup = new THREE.Group();
+        stackGroup = new THREE.Group();
+        shardRoot = new THREE.Group();
+        projGroup = new THREE.Group();
+        particleGroup = new THREE.Group();
+        xrPanelGroup = new THREE.Group();
+
+        scene.add(envGroup, worldGroup, xrPanelGroup);
+        worldGroup.add(floorGroup, houseGroup, stackGroup, shardRoot, projGroup, particleGroup);
+
+        // Lighting (Twilight Moon/Ambient + Warm Porch Lantern PointLight)
+        scene.add(new THREE.AmbientLight(0xdbeafe, 0.72));
+
+        const moonLight = new THREE.DirectionalLight(0xe0f2fe, 1.15);
+        moonLight.position.set(3.5, 6.5, 4.5);
+        moonLight.castShadow = true;
+        moonLight.shadow.mapSize.set(1024, 1024);
+        moonLight.shadow.camera.near = 0.5;
+        moonLight.shadow.camera.far = 16;
+        moonLight.shadow.camera.left = -4.5;
+        moonLight.shadow.camera.right = 4.5;
+        moonLight.shadow.camera.top = 4.5;
+        moonLight.shadow.camera.bottom = -4.5;
+        scene.add(moonLight);
+
+        const lanternLight = new THREE.PointLight(0xfbbf24, 1.0, 5.5, 1.8);
+        lanternLight.position.set(0, 1.15, HOUSE_Z + 0.35);
+        scene.add(lanternLight);
+
+        // Full VR Environment: Sky Dome + Opaque Cobblestone Ground at y = 0
+        const skyTex = generateSkyDomeTexture();
+        skyDomeMesh = new THREE.Mesh(
+          new THREE.SphereGeometry(32, 24, 18),
+          new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, depthWrite: false })
+        );
+        envGroup.add(skyDomeMesh);
+
+        floorTex = generateGroundTexture();
+        opaqueFloorMesh = new THREE.Mesh(
+          new THREE.PlaneGeometry(24, 24),
+          new THREE.MeshStandardMaterial({ map: floorTex, color: 0x64748b, roughness: 0.85, metalness: 0.1 })
+        );
+        opaqueFloorMesh.rotation.x = -Math.PI * 0.5;
+        opaqueFloorMesh.position.y = 0;
+        opaqueFloorMesh.receiveShadow = true;
+        floorGroup.add(opaqueFloorMesh);
+
+        // Passthrough MR Environment: Transparent Shadow-Catching Floor at y = 0
+        shadowFloorMesh = new THREE.Mesh(
+          new THREE.PlaneGeometry(16, 16),
+          new THREE.ShadowMaterial({ opacity: 0.35 })
+        );
+        shadowFloorMesh.rotation.x = -Math.PI * 0.5;
+        shadowFloorMesh.position.y = 0.001;
+        shadowFloorMesh.receiveShadow = true;
+        shadowFloorMesh.visible = false;
+        floorGroup.add(shadowFloorMesh);
+
+        // Shared materials & geometries
+        timberFrameMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.68, metalness: 0.12 });
+        stoneSillMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.78, metalness: 0.05 });
+        aluFrameMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.78, roughness: 0.34 });
+        spacerMat = new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.82, roughness: 0.28 });
+
+        sphereGeo = new THREE.SphereGeometry(1, 18, 14);
+        ballMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.94, roughness: 0.14, emissive: 0x1e293b, emissiveIntensity: 0.2 });
+        ringGeo = new THREE.RingGeometry(0.04, 0.085, 22);
+        ringBaseMat = new THREE.MeshBasicMaterial({ color: 0xe6fbff, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false });
+
+        // Splinter InstancedMesh pool
+        const pGeo = new THREE.TetrahedronGeometry(0.018, 0);
+        const pMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.92 });
+        splinterMesh = new THREE.InstancedMesh(pGeo, pMat, MAX_SPLINTERS);
+        splinterMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        particleGroup.add(splinterMesh);
+
+        dummyObj = new THREE.Object3D();
+        splinters = [];
+        for (let i = 0; i < MAX_SPLINTERS; i++) {
+          splinters.push({ active: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, rx: 0, ry: 0, vrx: 0, vry: 0, life: 0, maxLife: 0.5, scale: 1 });
+          dummyObj.scale.set(0, 0, 0);
+          dummyObj.updateMatrix();
+          splinterMesh.setMatrixAt(i, dummyObj.matrix);
+        }
+
+        buildXRPanel();
+        setupXRControllers();
+        wireUI();
+        checkXRSupport();
+        resize();
+        applyEnvironmentMode('vr');
+        buildScene();
+
+        lastNow = performance.now();
+        renderer.setAnimationLoop(animate);
+      }
+
+      function settleShardOnFloor(s, floorY) {
+        s.status = 'settled';
+        s.vx = 0; s.vy = 0; s.vz = 0;
+        s.vrx = 0; s.vry = 0; s.vrz = 0;
+
+        const nrm = sampleFloorNormal(s.group.position.x, s.group.position.z);
+        s.group.rotation.x = -Math.PI * 0.5 + Math.atan2(nrm.z, nrm.y) + (Math.random() - 0.5) * 0.28;
+        s.group.rotation.z = -Math.atan2(nrm.x, nrm.y) + (Math.random() - 0.5) * 0.28;
+        s.group.position.y = floorY + PANE_THICKNESS * 0.55;
+
+        depositFloorHeight(s.group.position.x, s.group.position.z, 0.008 + Math.min(0.02, s.area * 0.04));
+        settledShards.push(s);
+
+        const cap = state.inXR ? MAX_SETTLED_XR : MAX_SETTLED_2D;
+        while (settledShards.length > cap) {
+          let killIdx = 0, minArea = Infinity;
+          const scanLimit = Math.min(36, settledShards.length);
+          for (let i = 0; i < scanLimit; i++) {
+            if (settledShards[i].area < minArea) { minArea = settledShards[i].area; killIdx = i; }
+          }
+          disposeShardVisuals(settledShards.splice(killIdx, 1)[0]);
+        }
+        audio.playClink(0.32, true);
+      }
+
+      function animate(now) {
+        const rawDt = Math.min(0.05, Math.max(0.001, (now - lastNow) * 0.001));
+        lastNow = now;
+        const dt = rawDt;
+        simTime += dt;
+
+        fpsFrames++;
+        fpsAccum += rawDt;
+        if (fpsAccum >= 0.5) {
+          state.fps = Math.round(fpsFrames / fpsAccum);
+          fpsFrames = 0;
+          fpsAccum = 0;
+          if (state.debugOn) updateDebugPill();
+        }
+
+        if (!state.inXR) {
+          camera.position.lerp(camPosTarget, Math.min(1, rawDt * 6.5));
+          camLookCurrent.lerp(camLookTarget, Math.min(1, rawDt * 6.5));
+          camera.lookAt(camLookCurrent);
+        } else {
+          updateXRControllers(dt);
+        }
+
+        if (state.secondaryCracks && secondaryQueue.length > 0) processSecondaryQueue();
+
+        // 1. Projectiles: swept collision against windows, brick wall, stone sills & y=0 floor
+        const aliveProjs = [];
+        const isHouse = state.sceneMode === 'house';
+
+        for (let i = 0; i < projectiles.length; i++) {
+          const pr = projectiles[i];
+          pr.life += dt;
+          if (!pr.settled) {
+            const prevX = pr.x, prevY = pr.y, prevZ = pr.z;
+            pr.vy -= GRAVITY * dt;
+            const drag = Math.exp(-BALL_DRAG * dt);
+            pr.vx *= drag; pr.vy *= drag; pr.vz *= drag;
+            pr.x += pr.vx * dt; pr.y += pr.vy * dt; pr.z += pr.vz * dt;
+
+            // House brick wall & roof ricochet at z = HOUSE_Z
+            if (isHouse && !pr.stopped && !pr.hitWall && prevZ > HOUSE_Z && pr.z <= HOUSE_Z) {
+              const denom = prevZ - pr.z;
+              const t = denom > 1e-6 ? (prevZ - HOUSE_Z) / denom : 0;
+              const hx = prevX + (pr.x - prevX) * t;
+              const hy = prevY + (pr.y - prevY) * t;
+
+              if (Math.abs(hx) < HOUSE_W * 0.41 && hy > 0 && hy < HOUSE_H * 0.94) {
+                let inWindowOpening = false;
+                for (let u = 0; u < windowUnits.length; u++) {
+                  const wu = windowUnits[u];
+                  if (Math.abs(hx - wu.cx) <= wu.halfW + 0.015 && Math.abs(hy - wu.cy) <= wu.halfH + 0.015) {
+                    inWindowOpening = true;
+                    break;
+                  }
+                }
+                if (!inWindowOpening) {
+                  pr.hitWall = true;
+                  pr.stopped = true;
+                  pr.z = HOUSE_Z + pr.radius + 0.02;
+                  pr.vz = Math.abs(pr.vz) * 0.34;
+                  pr.vx += (Math.random() - 0.5) * 1.1;
+                  pr.vy = Math.max(-0.2, pr.vy * 0.3 + 0.45);
+                  state.brickBounceCount++;
+                  spawnSplinters(hx, hy, HOUSE_Z + 0.03, 1, 8, 0xd97706);
+                  spawnImpactRing(hx, hy, HOUSE_Z + 0.03, 0xfbbf24, 1.4);
+                  audio.playBrickKnock(hx / 2.0);
+                  state.lastShotStatus = 'Ricocheted off brick facade';
+                }
+              }
+            }
+
+            // Glass pane collisions
+            if (!pr.stopped && pr.vz < 0) {
+              for (let u = 0; u < windowUnits.length; u++) {
+                const wu = windowUnits[u];
+                for (let pIdx = 0; pIdx < wu.panes.length; pIdx++) {
+                  const pane = wu.panes[pIdx];
+                  const pKey = u + ':' + pIdx;
+                  if (pr.passedKeys.has(pKey)) continue;
+                  if (prevZ >= pane.z && pr.z <= pane.z) {
+                    const denom = prevZ - pr.z;
+                    const t = denom > 1e-6 ? (prevZ - pane.z) / denom : 0;
+                    const hx = prevX + (pr.x - prevX) * t;
+                    const hy = prevY + (pr.y - prevY) * t;
+                    const lx = hx - wu.cx, ly = hy - wu.cy;
+                    if (Math.abs(lx) <= wu.halfW * 1.04 && Math.abs(ly) <= wu.halfH * 1.04) {
+                      pr.passedKeys.add(pKey);
+                      handlePaneCollision(pr, wu, pane, lx, ly);
+                      if (pr.stopped) { pr.z = pane.z + pr.radius + 0.02; break; }
+                    }
+                  }
+                }
+                if (pr.stopped) break;
+              }
+            }
+
+            // 3D Stone sill bounce
+            for (let sc = 0; sc < sillColliders.length; sc++) {
+              const sBox = sillColliders[sc];
+              if (pr.x >= sBox.minX && pr.x <= sBox.maxX && pr.z >= sBox.minZ && pr.z <= sBox.maxZ) {
+                if (prevY >= sBox.topY && pr.y - pr.radius < sBox.topY) {
+                  pr.y = sBox.topY + pr.radius;
+                  pr.vy = Math.abs(pr.vy) * 0.4;
+                  pr.vz += 0.45;
+                  audio.playBrickKnock(pr.x / 2.0);
+                }
+              }
+            }
+
+            // Ground floor bounce & roll at y = 0
+            const fy = sampleFloorHeight(pr.x, pr.z) + pr.radius;
+            if (pr.y < fy) {
+              pr.y = fy;
+              if (Math.abs(pr.vy) > 0.45) {
+                pr.vy = -pr.vy * 0.34;
+                pr.vx *= 0.74;
+                pr.vz *= 0.74;
+                audio.playStopThud();
+              } else {
+                pr.vy = 0;
+                pr.vx *= 0.88;
+                pr.vz *= 0.88;
+                if (Math.hypot(pr.vx, pr.vz) < 0.05) pr.settled = true;
+              }
+            }
+          }
+
+          pr.mesh.position.set(pr.x, pr.y, pr.z);
+          if (!pr.settled) {
+            pr.trailPts.push(pr.x, pr.y, pr.z);
+            if (pr.trailPts.length > pr.maxTrailPts * 3) pr.trailPts.splice(0, 3);
+            const attr = pr.trailLine.geometry.getAttribute('position');
+            for (let j = 0; j < pr.trailPts.length; j++) attr.array[j] = pr.trailPts[j];
+            attr.needsUpdate = true;
+            pr.trailLine.geometry.setDrawRange(0, pr.trailPts.length / 3);
+          }
+
+          if (pr.life > pr.maxLife && !pr.settled) {
+            disposeProjectile(pr);
+            continue;
+          }
+          aliveProjs.push(pr);
+        }
+        projectiles = aliveProjs;
+
+        // 2. Hinging shards
+        for (let u = 0; u < windowUnits.length; u++) {
+          const wu = windowUnits[u];
+          for (let pIdx = 0; pIdx < wu.panes.length; pIdx++) {
+            const pane = wu.panes[pIdx];
+            if (pane.hingingShards.length === 0) continue;
+            const keepH = [];
+            let recheck = false;
+            for (let i = 0; i < pane.hingingShards.length; i++) {
+              const s = pane.hingingShards[i];
+              s.hingeTimer -= dt;
+              s.group.rotation.x += s.hingeAxisX * s.hingeSpeed * dt;
+              s.group.rotation.y += s.hingeAxisY * s.hingeSpeed * dt;
+              if (s.hingeTimer <= 0) {
+                s.vx = (Math.random() - 0.5) * 0.35;
+                s.vy = -0.6;
+                s.vz = (Math.random() > 0.5 ? 1 : -1) * (0.3 + Math.random() * 0.6);
+                s.vrx = s.hingeAxisX * s.hingeSpeed;
+                s.vry = s.hingeAxisY * s.hingeSpeed;
+                s.vrz = (Math.random() - 0.5) * 3;
+                detachShardToWorld(s, wu, pane, 'falling');
+                recheck = true;
+              } else {
+                keepH.push(s);
+              }
+            }
+            pane.hingingShards = keepH;
+            if (recheck) enforceStructuralConnectivity(wu, pane);
+          }
+        }
+
+        // 3. Falling detached shards: pane ricochets, sill bounces & height-map accumulation on y=0
+        const keepDyn = [];
+        let countersDirty = false;
+
+        for (let i = 0; i < detachedShards.length; i++) {
+          const s = detachedShards[i];
+          if (!s || !s.group || s._disposed) { countersDirty = true; continue; }
+
+          const prevY = s.group.position.y;
+          const prevZ = s.group.position.z;
+          s.vy -= GRAVITY * dt;
+          s.group.position.x += s.vx * dt;
+          s.group.position.y += s.vy * dt;
+          s.group.position.z += s.vz * dt;
+          s.group.rotation.x += s.vrx * dt;
+          s.group.rotation.y += s.vry * dt;
+          s.group.rotation.z += s.vrz * dt;
+
+          const currX = s.group.position.x;
+          const currY = s.group.position.y;
+          const currZ = s.group.position.z;
+
+          // Swept Shard-to-Pane bounce (or secondary fracture if toggle ON)
+          if (Math.abs(s.vz) > 0.18) {
+            let hitPane = false;
+            for (let u = 0; u < windowUnits.length && !hitPane; u++) {
+              const wu = windowUnits[u];
+              const lx = currX - wu.cx, ly = currY - wu.cy;
+              if (Math.abs(lx) > wu.halfW || Math.abs(ly) > wu.halfH) continue;
+
+              for (let pIdx = 0; pIdx < wu.panes.length; pIdx++) {
+                const targetPane = wu.panes[pIdx];
+                const pz = targetPane.z;
+                const crossed = (prevZ > pz && currZ <= pz) || (prevZ < pz && currZ >= pz);
+                if (!crossed) continue;
+
+                const pKey = u + ':' + pIdx;
+                const lastHit = s.lastHitTimeByPane[pKey];
+                if (lastHit !== undefined && simTime - lastHit < SHARD_HIT_COOLDOWN) continue;
+
+                let hitAttached = false;
+                for (let k = 0; k < targetPane.attachedShards.length; k++) {
+                  if (pointInConvexPolygon(lx, ly, targetPane.attachedShards[k].logicalPoly)) {
+                    hitAttached = true;
+                    break;
+                  }
+                }
+                if (!hitAttached) continue;
+
+                s.lastHitTimeByPane[pKey] = simTime;
+                const impactEnergy = 0.5 * s.mass * s.vz * s.vz;
+                const threshold = SECONDARY_BASE_THRESHOLD * (targetPane.state === 'intact' ? 1.0 : 0.65);
+
+                if (state.secondaryCracks && s.generation < MAX_SECONDARY_GEN && impactEnergy >= threshold) {
+                  const secRadius = Math.max(0.05, Math.min(0.16, s.radius * 0.72));
+                  queueSecondaryFracture(wu, targetPane, lx, ly, secRadius, s.vz, s.generation + 1, impactEnergy);
+                  s.vz *= 0.45;
+                  s.vx += (Math.random() - 0.5) * 0.5;
+                } else {
+                  const e = 0.35 + Math.random() * 0.16;
+                  s.vz = -s.vz * e;
+                  s.vx *= 0.78;
+                  s.vrx += (Math.random() - 0.5) * 5.0;
+                  s.vry += (Math.random() - 0.5) * 5.0;
+                  s.group.position.z = pz + (prevZ >= pz ? 0.025 : -0.025);
+                  state.shardBounceCount++;
+                  audio.playClink(Math.min(1, Math.abs(s.vz) * 0.3), false);
+                }
+                hitPane = true;
+                break;
+              }
+            }
+          }
+
+          // Stone windowsill bounce
+          for (let sc = 0; sc < sillColliders.length; sc++) {
+            const sBox = sillColliders[sc];
+            if (currX >= sBox.minX && currX <= sBox.maxX && currZ >= sBox.minZ && currZ <= sBox.maxZ) {
+              if (prevY >= sBox.topY && currY < sBox.topY + 0.025 && s.vy < 0) {
+                s.group.position.y = sBox.topY + 0.025;
+                s.vy = -s.vy * 0.32;
+                s.vz += 0.5 + Math.random() * 0.5;
+                s.vrx += (Math.random() - 0.5) * 6;
+                audio.playClink(0.38, false);
+              }
+            }
+          }
+
+          // Floor bounce & height-map accumulation at y = 0
+          const floorY = sampleFloorHeight(s.group.position.x, s.group.position.z);
+          const contactOffset = Math.min(0.06, s.radius * 0.42);
+          if (s.group.position.y - contactOffset <= floorY) {
+            s.group.position.y = floorY + contactOffset;
+            s.bounces++;
+            if (s.bounces <= 2 && Math.abs(s.vy) > 0.8) {
+              s.vy = -s.vy * (0.22 + Math.random() * 0.14);
+              s.vx *= 0.62;
+              s.vz *= 0.62;
+              s.vrx *= 0.55;
+              s.vry *= 0.55;
+              s.vrz *= 0.55;
+              audio.playClink(Math.min(1, Math.abs(s.vy) * 0.2), true);
+            } else {
+              settleShardOnFloor(s, floorY);
+              countersDirty = true;
+              continue;
+            }
+          }
+
+          if (s.group.position.y < -2 || Math.abs(s.group.position.x) > 8 || Math.abs(s.group.position.z) > 8) {
+            disposeShardVisuals(s);
+            countersDirty = true;
+            continue;
+          }
+          keepDyn.push(s);
+        }
+        detachedShards = keepDyn;
+        if (countersDirty) updateCounters();
+
+        // 4. Micro-splinter particle pool
+        let pDirty = false;
+        for (let i = 0; i < MAX_SPLINTERS; i++) {
+          const p = splinters[i];
+          if (!p.active) continue;
+          p.life += dt;
+          if (p.life >= p.maxLife) {
+            p.active = false;
+            dummyObj.scale.set(0, 0, 0);
+            dummyObj.updateMatrix();
+            splinterMesh.setMatrixAt(i, dummyObj.matrix);
+            pDirty = true;
+            continue;
+          }
+          p.vy -= GRAVITY * 0.82 * dt;
+          p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
+          p.rx += p.vrx * dt; p.ry += p.vry * dt;
+          if (p.y < 0.01) {
+            p.y = 0.01;
+            p.vy = -p.vy * 0.25;
+            p.vx *= 0.65; p.vz *= 0.65;
+          }
+          const sc = p.scale * (1 - p.life / p.maxLife);
+          dummyObj.position.set(p.x, p.y, p.z);
+          dummyObj.rotation.set(p.rx, p.ry, 0);
+          dummyObj.scale.set(sc, sc * 0.45, sc * 1.15);
+          dummyObj.updateMatrix();
+          splinterMesh.setMatrixAt(i, dummyObj.matrix);
+          pDirty = true;
+        }
+        if (pDirty) splinterMesh.instanceMatrix.needsUpdate = true;
+
+        // 5. Expanding impact rings
+        for (let i = activeRings.length - 1; i >= 0; i--) {
+          const r = activeRings[i];
+          r.life += dt;
+          if (r.life >= r.maxLife) {
+            worldGroup.remove(r.mesh);
+            r.mat.dispose();
+            activeRings.splice(i, 1);
+            continue;
+          }
+          const t = r.life / r.maxLife;
+          r.mesh.scale.setScalar(1 + t * r.scaleMax);
+          r.mat.opacity = (1 - t) * 0.85;
+        }
+
+        renderer.render(scene, camera);
+      }
+
+      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+      else init();
+    })();
+  </script>
+</body>
+</html>
+```
